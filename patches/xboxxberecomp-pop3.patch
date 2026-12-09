@@ -445,7 +445,7 @@ index 0186e49..77ed9d2 100644
  
  // a smaller depth surface's console size, above the address bits
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..a5dfa7c 100644
+index 7945608..479b813 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -55,6 +55,40 @@ constexpr uint64_t kUploadReserve = 8ull << 20;
@@ -489,7 +489,16 @@ index 7945608..a5dfa7c 100644
  constexpr uint32_t kDsvCount = 256;
  constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
  constexpr uint32_t kNoQuery = ~0u;
-@@ -341,6 +375,10 @@ private:
+@@ -325,6 +359,8 @@ private:
+     void DeliverReports();
+     // shaders by source hash: Compile returns the bytecode and sets hash
+     ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
++    bool LoadCachedShader(uint64_t hash, ComPtr<ID3DBlob>& code);  // POP3 port patch
++    void SaveCachedShader(uint64_t hash, ID3DBlob* code);
+     // Blit's pipeline
+     ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
+@@ -341,6 +377,10 @@ private:
      // Present, in call order, each callee right after its caller; DrawFrame runs the two after it
      void FinishCapture(const Surface& front);
      void ResizeSwap();
@@ -500,7 +509,7 @@ index 7945608..a5dfa7c 100644
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
      void BlitFrame(Target& t);
-@@ -489,6 +527,15 @@ private:
+@@ -489,6 +529,15 @@ private:
      uint32_t guest_w_ = 640;
      uint32_t guest_h_ = 480;
      uint32_t bb_w_ = 0;
@@ -516,7 +525,7 @@ index 7945608..a5dfa7c 100644
      uint32_t bb_h_ = 0;
      float scale_ = 1.0f;
      // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
-@@ -637,7 +684,7 @@ void D3D12Backend::CreateBackBufferViews() {
+@@ -637,7 +686,7 @@ void D3D12Backend::CreateBackBufferViews() {
  void D3D12Backend::CreateHeaps() {
      srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
      smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
@@ -525,7 +534,7 @@ index 7945608..a5dfa7c 100644
      dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
      CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
      for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
-@@ -926,7 +973,9 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
+@@ -926,7 +975,9 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
  }
  
  bool D3D12Backend::BindTargets(const State& s) {
@@ -536,7 +545,83 @@ index 7945608..a5dfa7c 100644
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
      if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
      if (!rt && !ds) return false;
-@@ -1595,6 +1644,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1139,6 +1190,11 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+     ComPtr<ID3DBlob> code;
+     ComPtr<ID3DBlob> err;
+     PerfScope perf_compile{g_perf.compile};
++    // POP3 port patch: compiled shaders are kept on disk, so only the first run that meets a shader compiles it
++    if (LoadCachedShader(hash, code)) {
++        blobs_[hash] = code;
++        return code.Get();
++    }
+     g_perf.shaders++;
+     HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
+                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
+@@ -1149,9 +1205,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+         return nullptr;
+     }
+     blobs_[hash] = code;
++    SaveCachedShader(hash, code.Get());
+     return code.Get();
+ }
+ 
++// POP3 port patch: the shader cache, one file a shader named by the hash of its source, entry and profile, under
++// cache\shaders in the data folder. kShaderCacheVersion goes up when the compiler's flags change.
++constexpr uint32_t kShaderCacheVersion = 1;
++constexpr uint32_t kShaderCacheMagic = 0x43485358;  // "XSHC"
++
++std::filesystem::path ShaderCacheFile(uint64_t hash) {
++    static const std::filesystem::path dir = [] {
++        std::filesystem::path d = app::DataDir() / "cache" / "shaders";
++        std::error_code ec;
++        std::filesystem::create_directories(d, ec);
++        return d;
++    }();
++    char name[32];
++    snprintf(name, sizeof(name), "%016llx.bin", static_cast<unsigned long long>(hash));
++    return dir / name;
++}
++
++bool D3D12Backend::LoadCachedShader(uint64_t hash, ComPtr<ID3DBlob>& code) {
++    static const bool off = std::getenv("XBE_NO_SHADER_CACHE") != nullptr;  // test aid
++    if (off) return false;
++    FILE* f = _wfopen(ShaderCacheFile(hash).c_str(), L"rb");
++    if (!f) return false;
++    uint32_t head[3] = {};
++    bool ok = fread(head, sizeof(head), 1, f) == 1 && head[0] == kShaderCacheMagic && head[1] == kShaderCacheVersion &&
++              head[2] > 0 && head[2] < (16u << 20) && SUCCEEDED(D3DCreateBlob(head[2], &code)) &&
++              fread(code->GetBufferPointer(), 1, head[2], f) == head[2];
++    fclose(f);
++    if (!ok) code.Reset();
++    return ok;
++}
++
++// written beside its name and renamed, so a file cut short is never read
++void D3D12Backend::SaveCachedShader(uint64_t hash, ID3DBlob* code) {
++    std::filesystem::path file = ShaderCacheFile(hash), tmp = file;
++    tmp += ".tmp";
++    FILE* f = _wfopen(tmp.c_str(), L"wb");
++    if (!f) return;
++    uint32_t head[3] = {kShaderCacheMagic, kShaderCacheVersion, uint32_t(code->GetBufferSize())};
++    bool ok = fwrite(head, sizeof(head), 1, f) == 1 && fwrite(code->GetBufferPointer(), 1, head[2], f) == head[2];
++    fclose(f);
++    std::error_code ec;
++    if (ok) std::filesystem::rename(tmp, file, ec);
++    if (!ok || ec) std::filesystem::remove(tmp, ec);
++}
++
+ // a full screen pass's pipeline: solid, no culling, one target, writing all channels; callers set the blend
+ D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps,
+                                                                         DXGI_FORMAT rtv) const {
+@@ -1358,6 +1460,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+     if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d, k.sprite);
+     ComPtr<ID3D12PipelineState> pso;
+     g_perf.psos++;
++    PerfScope perf_compile{g_perf.compile};  // POP3 port patch: a pipeline's creation counts as compile time
+     if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
+     psos_[h] = pso;
+     return pso.Get();
+@@ -1595,6 +1698,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -544,7 +629,7 @@ index 7945608..a5dfa7c 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1611,7 +1661,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1611,7 +1715,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
      if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
@@ -587,7 +672,7 @@ index 7945608..a5dfa7c 100644
      }
      return BindGuestTexture(s, stage, d, fi, stages);
  }
-@@ -1783,7 +1867,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -1783,7 +1921,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
          bool tg = targets_.count(SizedTargetKey(d.data, Format(d.format).depth, d.width, d.height));
          fprintf(cap_.file, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height,
                  tg ? " target" : "", res ? "" : " unbound");
@@ -596,7 +681,7 @@ index 7945608..a5dfa7c 100644
              cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
          }
      }
-@@ -2241,13 +2325,27 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,13 +2379,27 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -626,7 +711,7 @@ index 7945608..a5dfa7c 100644
      CreateBackBufferViews();
      bb_w_ = w;
      bb_h_ = h;
-@@ -2256,6 +2354,13 @@ void D3D12Backend::ResizeSwap() {
+@@ -2256,6 +2408,13 @@ void D3D12Backend::ResizeSwap() {
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
@@ -640,7 +725,7 @@ index 7945608..a5dfa7c 100644
      for (auto& t : cap_tex_) {
          char name[32];
          snprintf(name, sizeof(name), "tex_%08X", t.data);
-@@ -2320,7 +2425,101 @@ void D3D12Backend::RenderUi() {
+@@ -2320,7 +2479,101 @@ void D3D12Backend::RenderUi() {
      ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cl_.Get());
  }
  

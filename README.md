@@ -102,6 +102,9 @@ Controls, Credits) comes from the game's menu data files (`assets/MENU/*.mgb`). 
 page is up from the game's stack of open menu pages (see `OptionsPageUp` in `src/common/menu.cpp`).
 
 Known problems and things not yet tested:
+- Shaders are compiled the first time the game needs them, which shows as short stutters (bursts of up to
+  half a second when a menu or level first appears). They are then kept in `cache\shaders` in the data
+  folder, so later runs do not compile them again. Deleting that folder is safe.
 - HDR was only run on an SDR display (with `XBE_HDR_FORCE`, Windows converting the picture back), so its real
   brightness and colour on an HDR screen were never seen. HDR needs "Use HDR" turned on in Windows for the display
   and the Direct3D 12 renderer. The game renders SDR: its picture is placed at paper white and only its
@@ -141,6 +144,7 @@ with `git -C sdk apply ../patches/xboxxberecomp-pop3.patch`):
 | `XBE_LOG_INFO=1` | Keeps the runtime's info lines in a release build's log. `tools\run.ps1` sets it. |
 | `XBE_BINK_FAST=n` | Test aid: movies step `n` frames at a time, so the 4.5 minute intro ends sooner. |
 | `XBE_HDR_FORCE=1` | Test aid: the HDR10 output path even when Windows HDR is off for the display. |
+| `XBE_NO_SHADER_CACHE=1` | Test aid: compile every shader again instead of reading `cache\shaders`. |
 
 ### Symbols added by hand
 
