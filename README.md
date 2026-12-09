@@ -1,0 +1,155 @@
+# Prince of Persia: The Two Thrones - XBE Recomp
+
+An unofficial native PC port of the original Xbox version of Prince of Persia: The Two Thrones
+(US-088, title `0x55530058`, XDK 5849, Jade engine), made by static recompilation with
+[Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
+
+No game files or generated code belong in this project. You supply your own disc image.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `assets/` | Your extracted game files (`default.xbe`, `pop3.bf`, `MEDIA`, `MENU`, `SOUND`, `VIDEO`, `shaders.bin`). Not distributable. |
+| `sdk/` | Checkout of the Xbox XBE Recomp SDK (recompiler, kernel/D3D8/DirectSound runtime). |
+| `config/game.toml` | Recompiler input: code sections, XDK symbol addresses, hooks. Written by `xbe_symbols`, then edited by hand. |
+| `src/common/game_info.cpp` | Title, window name, settings file and runtime hooks. |
+| `src/game/` | Game-specific function overrides and hooks. |
+| `generated/` | Recompiled C++ (derived from the game, never commit). |
+| `tools/xiso_extract.py` | Lists or extracts an Xbox disc image. |
+| `tools/xbe_info.py` | Dumps XBE sections, library versions and kernel imports. |
+| `tools/env.ps1` | Runs a command in the VS + Clang environment, optionally from a `subst` drive. |
+| `patches/` | Changes this game needs in the SDK's runtime. |
+| `analysis/` | Logs, the XBE dump, input scripts and status pictures. |
+
+## Building
+
+Needs Visual Studio 2022 (C++ desktop workload, Clang tools), CMake 3.25+, Ninja, Git and Python 3.
+
+```powershell
+python -I tools\xiso_extract.py "<your game>.iso" extract assets
+```
+
+If the project is in a short path (for example `C:\dev\pop3`), run `build.bat`.
+
+Under a long path the build tree goes past Windows' 260 character limit. Map the project to a
+free drive letter and keep the fetched dependencies in a short folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\env.ps1 -Drive R: cmake --preset release -DFETCHCONTENT_BASE_DIR=C:/short/path/pop3-deps
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\env.ps1 -Drive R: cmake --build out\build\release
+```
+
+The executable is written to `out\build\release\TwoThrones.exe`. Remove the mapping with `subst R: /d`.
+
+## Status
+
+As of 2026-12-08 (D3D12, keyboard as pad 1): startup movies, title screen, profile creation, main
+menu, difficulty select, the intro cinematic and the first level (the Babylon shore) all run, and
+the game reaches the point where the Prince is under player control. Pictures of each stage are
+in `analysis/shots/status_*.png`.
+
+### Recomp settings menu
+
+The game's **Options** screen (main menu and pause menu) shows a **Y Recomp Settings** prompt on its button
+line; press **Y** there (R on the keyboard). **F1**, or **Back + Start** on the controller, opens the same overlay at any time
+(`src/common/menu.cpp`). It works with mouse, keyboard or controller, and the game gets no input while
+it is open. Settings are kept in `settings.toml` beside the exe.
+
+| Setting | Applies |
+|---|---|
+| Display mode (fullscreen, borderless, windowed), resolution | at once |
+| Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
+| Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display | at once |
+| HDR output, paper white (80 to 500 nits), peak brightness (400 to 4000 nits) | at once |
+| Skip startup logos, skip story intro | next start |
+
+**Quit Game**, beside Close, closes the game to the desktop after asking once (the answer starts on No). The
+Xbox game has no quit of its own.
+
+The prompt is drawn by the port, not by the game: the Options list itself (Sounds, Display, Camera,
+Controls, Credits) comes from the game's menu data files (`assets/MENU/*.mgb`). The port knows the Options
+page is up from the game's stack of open menu pages (see `OptionsPageUp` in `src/common/menu.cpp`).
+
+Known problems and things not yet tested:
+- HDR was only run on an SDR display (with `XBE_HDR_FORCE`, Windows converting the picture back), so its real
+  brightness and colour on an HDR screen were never seen. HDR needs "Use HDR" turned on in Windows for the display
+  and the Direct3D 12 renderer. The game renders SDR: its picture is placed at paper white and only its
+  brightest parts are stretched up to the peak; menus and the settings overlay stay at paper white.
+
+- One of five test runs crashed (access violation) at the end of the fast-forwarded intro movie.
+  It did not happen again; `XBE_BINK_FAST` is the likely cause, and the movie at normal speed was
+  not re-tested after that.
+- The settings menu was checked by picture only (prompt on the main menu's Options screen, Y opening it). The pause
+  menu's Options screen was not checked. Quit Game was run with the keyboard (asked, No kept the game running, Yes closed it with exit code 0). Clicking through the rest, and
+  changing resolution or display mode while the game runs, were not tested. The aspect ratio setting was tested
+  through the settings file: both 16:9 and 4:3 reach the title and show movies.
+- Actual play has not been tested: movement, combat, camera, checkpoints, loading a save.
+- Sound has not been listened to. The log reports some DirectSound effects as "not reproduced".
+- Only the D3D12 renderer was run.
+
+### SDK patches
+
+This game needs runtime changes that are not in the SDK checkout. They are kept as
+`patches/xboxxberecomp-pop3.patch` (made against SDK commit `4a07436b`; the SDK is not part of this repository: `git clone https://github.com/TGP482/XboxXBERecomp sdk`, `git -C sdk checkout 4a07436b`, then apply it
+with `git -C sdk apply ../patches/xboxxberecomp-pop3.patch`):
+
+| Change | Why |
+|---|---|
+| `D3DDevice_SetVertexShaderInputDirect` | The game binds every mesh's vertex buffers and layout through it. Without it meshes draw from the wrong buffer. |
+| `D3DDevice_BeginPushBuffer`, `EndPushBuffer`, recorded `RunPushBuffer` | Static meshes are recorded once into a push buffer and replayed each frame. |
+| XYZRHW vertices in Begin/End immediate mode | All 2D (menus, text, full-screen passes) is drawn this way. |
+| Linear textures placed inside a render target's memory sample that target (`gpu/d3d12.cpp`, D3D12 only) | The glow passes shrink the frame into corners of one 640x480 surface and read them back as small textures. Read from memory instead, they gave a red haze in the level and dark bands on the title. |
+| Depth texture smaller than the depth surface at its address; colour surface without memory means a depth-only draw | The shadow map is a 512x512 view of a 1024x512 depth surface, drawn with a placeholder colour surface. Without this a light rectangle lay around the Prince. |
+| Device depth scale follows the depth buffer (`UpdateViewportConstants`) | The game's own viewport code reads the scale from the D3D device. It stayed at the 24 bit value, so the 16 bit shadow map was drawn out of range and stayed empty: a square of wrong shading followed the Prince. |
+| Frame capture saves depth targets (`depth_*.bmp`) | Debug aid for the shadow map. |
+| Pre-transformed vertices take fog from specular alpha, or none | Matches the console; such vertices have no depth to compute fog from. |
+| Frame capture lists target size, viewport and raw vertices | Debug aid for the two fixes above. |
+| Startup logo movie skipped (`XBE_SKIP_MOVIES`) | `LOGORP.BIK`, the 13 second logo reel before the title, ends at once. The settings menu has switches for this and the story intro. Set `XBE_SKIP_MOVIES` to a comma list of file name parts to choose the movies yourself: `LOGORP,P3C_010` also skips the story intro after New Game, `none` plays everything. |
+| `widescreen` setting (`app/settings.cpp`) | Forces 16:9 or 4:3 instead of following the output's shape. |
+| `D3DDevice_UpdateOverlay` handler | The game's own code wrote video overlay registers the host does not have, and crashed in 4:3 mode. |
+| `XBE_LOG_INFO=1` | Keeps the runtime's info lines in a release build's log. `tools\run.ps1` sets it. |
+| `XBE_BINK_FAST=n` | Test aid: movies step `n` frames at a time, so the 4.5 minute intro ends sooner. |
+| `XBE_HDR_FORCE=1` | Test aid: the HDR10 output path even when Windows HDR is off for the display. |
+
+### Symbols added by hand
+
+`xbe_symbols` found 163 of 243 XDK functions (`analysis/xbe_symbols.log`). These were added by
+hand, each marked `# by hand` in `config/game.toml`:
+
+| Symbol | Address | Why it was needed |
+|---|---|---|
+| `[functions] 0xEDE60` | | reached only through an indirect call |
+| `BinkWait`, `BinkNextFrame` | `0x4F9690`, `0x4FA1C0` | the runtime's movie pacing calls them |
+| `D3DDevice_BeginPush`, `D3DDevice_EndPush` | `0x4E95B0`, `0x4E95D0` | the game writes raw NV2A commands |
+| `D3DDevice_DrawIndexedVerticesUP` | `0x4EF1A0` | not in the generated symbol list |
+| `D3D_BlockOnNonSurfaceResource` | `0x4E9B70` | a vertex buffer lock must wait for draws that still read it |
+| `D3DDevice_UpdateOverlay` | `0x4F2660` | see SDK patches |
+| `[[hook]] 0x2ACD1` | | movies take the texture path in 4:3 mode too (`NoMovieOverlay` in `src/game/hooks.cpp`) |
+| `D3DDevice_SetPalette` | `0x4E4540` | palettized textures had no colours: blocky white smoke and white characters in the intro |
+| `D3DDevice_SetVertexShaderInputDirect` | `0x4E6B30` | see SDK patches |
+| `D3DDevice_BeginPushBuffer`, `EndPushBuffer`, `RunPushBuffer` | `0x4F0630`, `0x4F06A0`, `0x4F0300` | see SDK patches |
+
+Functions still at `0` trap if the game calls them.
+
+## Test runs
+
+`tools\run.ps1 -Drive R: -Seconds 300 -Script analysis\level1_fast.txt -Name run` starts the game,
+plays a timed input script and saves the frames the script asks for to `analysis\shots`. The
+script format is described at the top of `src\common\keyboard.cpp`. `analysis\level1_fast.txt`
+creates a profile, starts a new game on Easy and captures the first level. It expects no existing
+profile (delete the profile folder under `out\build\release\hdd\E\UDATA\55530058` first) and
+`$env:XBE_BINK_FAST = '8'`.
+
+Keyboard: WASD left stick, arrows d-pad, IJKL right stick, Space A, E B, Q X, R Y, Enter Start,
+Backspace Back, Left Shift / Left Ctrl triggers, F / G white / black.
+
+## Bring-up loop
+
+`tools\bringup.ps1 -Drive R: -Build` rebuilds, runs the game for a while and, when the log names
+a function the recompiler missed, adds it to `[functions]` and tries again. For any other crash,
+read `out\build\release\logs\twothrones.log` and use `tools\xbe_dis.py assets\default.xbe ~<addr>`
+on the return addresses it lists.

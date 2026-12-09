@@ -1,0 +1,1172 @@
+{
+ "certificate": {
+  "title": "Prince of Persia: T2T",
+  "title_id": "55530058",
+  "title_id_str": "US-088",
+  "allowed_media": 514,
+  "region": 7,
+  "disk": 0,
+  "version": 1
+ },
+ "mode": "retail",
+ "base": 65536,
+ "entry": 4601348,
+ "thunk_addr": 5685440,
+ "tls": {
+  "raw_start": 0,
+  "raw_end": 0,
+  "index_addr": 5959132,
+  "callbacks": 0,
+  "zero_fill": 144
+ },
+ "sections": [
+  {
+   "name": ".text",
+   "vaddr": 73728,
+   "vsize": 5051984,
+   "raddr": 8192,
+   "rsize": 5051984,
+   "flags": 22,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO"
+   ]
+  },
+  {
+   "name": "D3D",
+   "vaddr": 5125728,
+   "vsize": 81924,
+   "raddr": 5062656,
+   "rsize": 67392,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "BINK",
+   "vaddr": 5207680,
+   "vsize": 55100,
+   "raddr": 5132288,
+   "rsize": 55100,
+   "flags": 38,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK32",
+   "vaddr": 5262784,
+   "vsize": 4469,
+   "raddr": 5189632,
+   "rsize": 4468,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK32A",
+   "vaddr": 5267264,
+   "vsize": 5257,
+   "raddr": 5197824,
+   "rsize": 5256,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK16",
+   "vaddr": 5272544,
+   "vsize": 4668,
+   "raddr": 5206016,
+   "rsize": 4668,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK4444",
+   "vaddr": 5277216,
+   "vsize": 5312,
+   "raddr": 5214208,
+   "rsize": 5312,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK5551",
+   "vaddr": 5282528,
+   "vsize": 4276,
+   "raddr": 5222400,
+   "rsize": 4276,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINKYUY2",
+   "vaddr": 5286816,
+   "vsize": 3244,
+   "raddr": 5230592,
+   "rsize": 3244,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINKYUY2",
+   "vaddr": 5290080,
+   "vsize": 156,
+   "raddr": 5234688,
+   "rsize": 156,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINKYUY2",
+   "vaddr": 5290240,
+   "vsize": 184,
+   "raddr": 5238784,
+   "rsize": 184,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINKYUY2",
+   "vaddr": 5290432,
+   "vsize": 136,
+   "raddr": 5242880,
+   "rsize": 136,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK16MX",
+   "vaddr": 5290592,
+   "vsize": 304,
+   "raddr": 5246976,
+   "rsize": 304,
+   "flags": 54,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK16X2",
+   "vaddr": 5290912,
+   "vsize": 1368,
+   "raddr": 5251072,
+   "rsize": 1368,
+   "flags": 22,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "HEAD_PAGE_RO"
+   ]
+  },
+  {
+   "name": "BINK16M",
+   "vaddr": 5292288,
+   "vsize": 504,
+   "raddr": 5255168,
+   "rsize": 504,
+   "flags": 6,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "BINK32MX",
+   "vaddr": 5292800,
+   "vsize": 444,
+   "raddr": 5259264,
+   "rsize": 444,
+   "flags": 6,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "BINK32X2",
+   "vaddr": 5293248,
+   "vsize": 1420,
+   "raddr": 5263360,
+   "rsize": 1420,
+   "flags": 6,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "BINK32M",
+   "vaddr": 5294688,
+   "vsize": 332,
+   "raddr": 5267456,
+   "rsize": 332,
+   "flags": 6,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "D3DX",
+   "vaddr": 5295040,
+   "vsize": 39712,
+   "raddr": 5271552,
+   "rsize": 39704,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "XGRPH",
+   "vaddr": 5334752,
+   "vsize": 135824,
+   "raddr": 5312512,
+   "rsize": 132628,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "DSOUND",
+   "vaddr": 5470592,
+   "vsize": 126076,
+   "raddr": 5447680,
+   "rsize": 125452,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "WMADEC",
+   "vaddr": 5596672,
+   "vsize": 57612,
+   "raddr": 5574656,
+   "rsize": 57612,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "XPP",
+   "vaddr": 5654304,
+   "vsize": 31136,
+   "raddr": 5636096,
+   "rsize": 31136,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": ".rdata",
+   "vaddr": 5685440,
+   "vsize": 133116,
+   "raddr": 5668864,
+   "rsize": 133100,
+   "flags": 6,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": ".data",
+   "vaddr": 5818560,
+   "vsize": 3871228,
+   "raddr": 5804032,
+   "rsize": 128232,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "BINKDATA",
+   "vaddr": 9689792,
+   "vsize": 62944,
+   "raddr": 5935104,
+   "rsize": 62932,
+   "flags": 7,
+   "flag_names": [
+    "WRITABLE",
+    "PRELOAD",
+    "EXECUTABLE"
+   ]
+  },
+  {
+   "name": "DOLBY",
+   "vaddr": 9752736,
+   "vsize": 29056,
+   "raddr": 6000640,
+   "rsize": 29036,
+   "flags": 38,
+   "flag_names": [
+    "PRELOAD",
+    "EXECUTABLE",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "$$XTIMAGE",
+   "vaddr": 9781792,
+   "vsize": 10240,
+   "raddr": 6135808,
+   "rsize": 10240,
+   "flags": 56,
+   "flag_names": [
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "$$XSIMAGE",
+   "vaddr": 9792032,
+   "vsize": 4096,
+   "raddr": 6148096,
+   "rsize": 4096,
+   "flags": 56,
+   "flag_names": [
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "DamagedDiscEnglish",
+   "vaddr": 9796128,
+   "vsize": 18432,
+   "raddr": 6033408,
+   "rsize": 18432,
+   "flags": 58,
+   "flag_names": [
+    "PRELOAD",
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "DamagedDiscGerman",
+   "vaddr": 9814560,
+   "vsize": 18432,
+   "raddr": 6053888,
+   "rsize": 18432,
+   "flags": 58,
+   "flag_names": [
+    "PRELOAD",
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "DamagedDiscItalian",
+   "vaddr": 9832992,
+   "vsize": 18432,
+   "raddr": 6074368,
+   "rsize": 18432,
+   "flags": 58,
+   "flag_names": [
+    "PRELOAD",
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "DamagedDiscFrench",
+   "vaddr": 9851424,
+   "vsize": 18432,
+   "raddr": 6094848,
+   "rsize": 18432,
+   "flags": 58,
+   "flag_names": [
+    "PRELOAD",
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": "DamagedDiscSpanish",
+   "vaddr": 9869856,
+   "vsize": 18432,
+   "raddr": 6115328,
+   "rsize": 18432,
+   "flags": 58,
+   "flag_names": [
+    "PRELOAD",
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  },
+  {
+   "name": ".XTLID",
+   "vaddr": 9888288,
+   "vsize": 1760,
+   "raddr": 6152192,
+   "rsize": 1760,
+   "flags": 56,
+   "flag_names": [
+    "INSERTED_FILE",
+    "HEAD_PAGE_RO",
+    "TAIL_PAGE_RO"
+   ]
+  }
+ ],
+ "libraries": [
+  {
+   "name": "XAPILIB",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 1,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "D3D8",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 15,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "XBOXKRNL",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 1,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "LIBCPMT",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 1,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "LIBCMT",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 1,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "D3DX8",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 1,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "XGRAPHC",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 9,
+   "approved": 2,
+   "debug": false
+  },
+  {
+   "name": "DSOUND",
+   "version": "1.0.5849",
+   "build": 5849,
+   "qfe": 11,
+   "approved": 2,
+   "debug": false
+  }
+ ],
+ "kernel_imports": [
+  {
+   "slot_va": 5685440,
+   "ordinal": 305,
+   "name": "RtlTimeToTimeFields"
+  },
+  {
+   "slot_va": 5685444,
+   "ordinal": 128,
+   "name": "KeQuerySystemTime"
+  },
+  {
+   "slot_va": 5685448,
+   "ordinal": 156,
+   "name": "KeTickCount"
+  },
+  {
+   "slot_va": 5685452,
+   "ordinal": 304,
+   "name": "RtlTimeFieldsToTime"
+  },
+  {
+   "slot_va": 5685456,
+   "ordinal": 187,
+   "name": "NtClose"
+  },
+  {
+   "slot_va": 5685460,
+   "ordinal": 207,
+   "name": "NtQueryDirectoryFile"
+  },
+  {
+   "slot_va": 5685464,
+   "ordinal": 202,
+   "name": "NtOpenFile"
+  },
+  {
+   "slot_va": 5685468,
+   "ordinal": 289,
+   "name": "RtlInitAnsiString"
+  },
+  {
+   "slot_va": 5685472,
+   "ordinal": 190,
+   "name": "NtCreateFile"
+  },
+  {
+   "slot_va": 5685476,
+   "ordinal": 226,
+   "name": "NtSetInformationFile"
+  },
+  {
+   "slot_va": 5685480,
+   "ordinal": 236,
+   "name": "NtWriteFile"
+  },
+  {
+   "slot_va": 5685484,
+   "ordinal": 219,
+   "name": "NtReadFile"
+  },
+  {
+   "slot_va": 5685488,
+   "ordinal": 211,
+   "name": "NtQueryInformationFile"
+  },
+  {
+   "slot_va": 5685492,
+   "ordinal": 172,
+   "name": "MmFreeSystemMemory"
+  },
+  {
+   "slot_va": 5685496,
+   "ordinal": 167,
+   "name": "MmAllocateSystemMemory"
+  },
+  {
+   "slot_va": 5685500,
+   "ordinal": 294,
+   "name": "RtlLeaveCriticalSection"
+  },
+  {
+   "slot_va": 5685504,
+   "ordinal": 277,
+   "name": "RtlEnterCriticalSection"
+  },
+  {
+   "slot_va": 5685508,
+   "ordinal": 250,
+   "name": "ObfDereferenceObject"
+  },
+  {
+   "slot_va": 5685512,
+   "ordinal": 143,
+   "name": "KeSetBasePriorityThread"
+  },
+  {
+   "slot_va": 5685516,
+   "ordinal": 246,
+   "name": "ObReferenceObjectByHandle"
+  },
+  {
+   "slot_va": 5685520,
+   "ordinal": 259,
+   "name": "PsThreadObjectType"
+  },
+  {
+   "slot_va": 5685524,
+   "ordinal": 224,
+   "name": "NtResumeThread"
+  },
+  {
+   "slot_va": 5685528,
+   "ordinal": 302,
+   "name": "RtlRaiseException"
+  },
+  {
+   "slot_va": 5685532,
+   "ordinal": 258,
+   "name": "PsTerminateSystemThread"
+  },
+  {
+   "slot_va": 5685536,
+   "ordinal": 255,
+   "name": "PsCreateSystemThreadEx"
+  },
+  {
+   "slot_va": 5685540,
+   "ordinal": 65,
+   "name": "IoCreateDevice"
+  },
+  {
+   "slot_va": 5685544,
+   "ordinal": 145,
+   "name": "KeSetEvent"
+  },
+  {
+   "slot_va": 5685548,
+   "ordinal": 159,
+   "name": "KeWaitForSingleObject"
+  },
+  {
+   "slot_va": 5685552,
+   "ordinal": 161,
+   "name": "KfLowerIrql"
+  },
+  {
+   "slot_va": 5685556,
+   "ordinal": 129,
+   "name": "KeRaiseIrqlToDpcLevel"
+  },
+  {
+   "slot_va": 5685560,
+   "ordinal": 113,
+   "name": "KeInitializeTimerEx"
+  },
+  {
+   "slot_va": 5685564,
+   "ordinal": 107,
+   "name": "KeInitializeDpc"
+  },
+  {
+   "slot_va": 5685568,
+   "ordinal": 74,
+   "name": "IoInvalidDeviceRequest"
+  },
+  {
+   "slot_va": 5685572,
+   "ordinal": 210,
+   "name": "NtQueryFullAttributesFile"
+  },
+  {
+   "slot_va": 5685576,
+   "ordinal": 340,
+   "name": "XcHMAC"
+  },
+  {
+   "slot_va": 5685580,
+   "ordinal": 323,
+   "name": "XboxHDKey"
+  },
+  {
+   "slot_va": 5685584,
+   "ordinal": 337,
+   "name": "XcSHAFinal"
+  },
+  {
+   "slot_va": 5685588,
+   "ordinal": 336,
+   "name": "XcSHAUpdate"
+  },
+  {
+   "slot_va": 5685592,
+   "ordinal": 335,
+   "name": "XcSHAInit"
+  },
+  {
+   "slot_va": 5685596,
+   "ordinal": 215,
+   "name": "NtQuerySymbolicLinkObject"
+  },
+  {
+   "slot_va": 5685600,
+   "ordinal": 203,
+   "name": "NtOpenSymbolicLinkObject"
+  },
+  {
+   "slot_va": 5685604,
+   "ordinal": 325,
+   "name": "XboxSignatureKey"
+  },
+  {
+   "slot_va": 5685608,
+   "ordinal": 354,
+   "name": "XboxAlternateSignatureKeys"
+  },
+  {
+   "slot_va": 5685612,
+   "ordinal": 233,
+   "name": "NtWaitForSingleObject"
+  },
+  {
+   "slot_va": 5685616,
+   "ordinal": 218,
+   "name": "NtQueryVolumeInformationFile"
+  },
+  {
+   "slot_va": 5685620,
+   "ordinal": 198,
+   "name": "NtFlushBuffersFile"
+  },
+  {
+   "slot_va": 5685624,
+   "ordinal": 200,
+   "name": "NtFsControlFile"
+  },
+  {
+   "slot_va": 5685628,
+   "ordinal": 196,
+   "name": "NtDeviceIoControlFile"
+  },
+  {
+   "slot_va": 5685632,
+   "ordinal": 71,
+   "name": "IoFileObjectType"
+  },
+  {
+   "slot_va": 5685636,
+   "ordinal": 178,
+   "name": "MmPersistContiguousMemory"
+  },
+  {
+   "slot_va": 5685640,
+   "ordinal": 165,
+   "name": "MmAllocateContiguousMemory"
+  },
+  {
+   "slot_va": 5685644,
+   "ordinal": 164,
+   "name": "LaunchDataPage"
+  },
+  {
+   "slot_va": 5685648,
+   "ordinal": 171,
+   "name": "MmFreeContiguousMemory"
+  },
+  {
+   "slot_va": 5685652,
+   "ordinal": 301,
+   "name": "RtlNtStatusToDosError"
+  },
+  {
+   "slot_va": 5685656,
+   "ordinal": 49,
+   "name": "HalReturnToFirmware"
+  },
+  {
+   "slot_va": 5685660,
+   "ordinal": 24,
+   "name": "ExQueryNonVolatileSetting"
+  },
+  {
+   "slot_va": 5685664,
+   "ordinal": 199,
+   "name": "NtFreeVirtualMemory"
+  },
+  {
+   "slot_va": 5685668,
+   "ordinal": 184,
+   "name": "NtAllocateVirtualMemory"
+  },
+  {
+   "slot_va": 5685672,
+   "ordinal": 269,
+   "name": "RtlCompareMemoryUlong"
+  },
+  {
+   "slot_va": 5685676,
+   "ordinal": 291,
+   "name": "RtlInitializeCriticalSection"
+  },
+  {
+   "slot_va": 5685680,
+   "ordinal": 217,
+   "name": "NtQueryVirtualMemory"
+  },
+  {
+   "slot_va": 5685684,
+   "ordinal": 166,
+   "name": "MmAllocateContiguousMemoryEx"
+  },
+  {
+   "slot_va": 5685688,
+   "ordinal": 180,
+   "name": "MmQueryAllocationSize"
+  },
+  {
+   "slot_va": 5685692,
+   "ordinal": 182,
+   "name": "MmSetAddressProtect"
+  },
+  {
+   "slot_va": 5685696,
+   "ordinal": 179,
+   "name": "MmQueryAddressProtect"
+  },
+  {
+   "slot_va": 5685700,
+   "ordinal": 149,
+   "name": "KeSetTimer"
+  },
+  {
+   "slot_va": 5685704,
+   "ordinal": 97,
+   "name": "KeCancelTimer"
+  },
+  {
+   "slot_va": 5685708,
+   "ordinal": 16,
+   "name": "ExEventObjectType"
+  },
+  {
+   "slot_va": 5685712,
+   "ordinal": 83,
+   "name": "IoStartPacket"
+  },
+  {
+   "slot_va": 5685716,
+   "ordinal": 87,
+   "name": "IofCompleteRequest"
+  },
+  {
+   "slot_va": 5685720,
+   "ordinal": 81,
+   "name": "IoStartNextPacket"
+  },
+  {
+   "slot_va": 5685724,
+   "ordinal": 17,
+   "name": "ExFreePool"
+  },
+  {
+   "slot_va": 5685728,
+   "ordinal": 15,
+   "name": "ExAllocatePoolWithTag"
+  },
+  {
+   "slot_va": 5685732,
+   "ordinal": 359,
+   "name": "IoMarkIrpMustComplete"
+  },
+  {
+   "slot_va": 5685736,
+   "ordinal": 358,
+   "name": "HalIsResetOrShutdownPending"
+  },
+  {
+   "slot_va": 5685740,
+   "ordinal": 322,
+   "name": "XboxHardwareInfo"
+  },
+  {
+   "slot_va": 5685744,
+   "ordinal": 67,
+   "name": "IoCreateSymbolicLink"
+  },
+  {
+   "slot_va": 5685748,
+   "ordinal": 69,
+   "name": "IoDeleteSymbolicLink"
+  },
+  {
+   "slot_va": 5685752,
+   "ordinal": 326,
+   "name": "XeImageFileName"
+  },
+  {
+   "slot_va": 5685756,
+   "ordinal": 189,
+   "name": "NtCreateEvent"
+  },
+  {
+   "slot_va": 5685760,
+   "ordinal": 225,
+   "name": "NtSetEvent"
+  },
+  {
+   "slot_va": 5685764,
+   "ordinal": 193,
+   "name": "NtCreateSemaphore"
+  },
+  {
+   "slot_va": 5685768,
+   "ordinal": 222,
+   "name": "NtReleaseSemaphore"
+  },
+  {
+   "slot_va": 5685772,
+   "ordinal": 192,
+   "name": "NtCreateMutant"
+  },
+  {
+   "slot_va": 5685776,
+   "ordinal": 221,
+   "name": "NtReleaseMutant"
+  },
+  {
+   "slot_va": 5685780,
+   "ordinal": 234,
+   "name": "NtWaitForSingleObjectEx"
+  },
+  {
+   "slot_va": 5685784,
+   "ordinal": 235,
+   "name": "NtWaitForMultipleObjectsEx"
+  },
+  {
+   "slot_va": 5685788,
+   "ordinal": 99,
+   "name": "KeDelayExecutionThread"
+  },
+  {
+   "slot_va": 5685792,
+   "ordinal": 356,
+   "name": "HalBootSMCVideoMode"
+  },
+  {
+   "slot_va": 5685796,
+   "ordinal": 47,
+   "name": "HalRegisterShutdownNotification"
+  },
+  {
+   "slot_va": 5685800,
+   "ordinal": 324,
+   "name": "XboxKrnlVersion"
+  },
+  {
+   "slot_va": 5685804,
+   "ordinal": 360,
+   "name": "HalInitiateShutdown"
+  },
+  {
+   "slot_va": 5685808,
+   "ordinal": 44,
+   "name": "HalGetInterruptVector"
+  },
+  {
+   "slot_va": 5685812,
+   "ordinal": 160,
+   "name": "KfRaiseIrql"
+  },
+  {
+   "slot_va": 5685816,
+   "ordinal": 98,
+   "name": "KeConnectInterrupt"
+  },
+  {
+   "slot_va": 5685820,
+   "ordinal": 109,
+   "name": "KeInitializeInterrupt"
+  },
+  {
+   "slot_va": 5685824,
+   "ordinal": 151,
+   "name": "KeStallExecutionProcessor"
+  },
+  {
+   "slot_va": 5685828,
+   "ordinal": 279,
+   "name": "RtlEqualString"
+  },
+  {
+   "slot_va": 5685832,
+   "ordinal": 327,
+   "name": "XeLoadSection"
+  },
+  {
+   "slot_va": 5685836,
+   "ordinal": 328,
+   "name": "XeUnloadSection"
+  },
+  {
+   "slot_va": 5685840,
+   "ordinal": 40,
+   "name": "HalDiskCachePartitionCount"
+  },
+  {
+   "slot_va": 5685844,
+   "ordinal": 357,
+   "name": "IdexChannelObject"
+  },
+  {
+   "slot_va": 5685848,
+   "ordinal": 173,
+   "name": "MmGetPhysicalAddress"
+  },
+  {
+   "slot_va": 5685852,
+   "ordinal": 175,
+   "name": "MmLockUnlockBufferPages"
+  },
+  {
+   "slot_va": 5685856,
+   "ordinal": 119,
+   "name": "KeInsertQueueDpc"
+  },
+  {
+   "slot_va": 5685860,
+   "ordinal": 176,
+   "name": "MmLockUnlockPhysicalPage"
+  },
+  {
+   "slot_va": 5685864,
+   "ordinal": 1,
+   "name": "AvGetSavedDataAddress"
+  },
+  {
+   "slot_va": 5685868,
+   "ordinal": 2,
+   "name": "AvSendTVEncoderOption"
+  },
+  {
+   "slot_va": 5685872,
+   "ordinal": 3,
+   "name": "AvSetDisplayMode"
+  },
+  {
+   "slot_va": 5685876,
+   "ordinal": 4,
+   "name": "AvSetSavedDataAddress"
+  },
+  {
+   "slot_va": 5685880,
+   "ordinal": 46,
+   "name": "HalReadWritePCISpace"
+  },
+  {
+   "slot_va": 5685884,
+   "ordinal": 100,
+   "name": "KeDisconnectInterrupt"
+  },
+  {
+   "slot_va": 5685888,
+   "ordinal": 8,
+   "name": "DbgPrint"
+  },
+  {
+   "slot_va": 5685892,
+   "ordinal": 168,
+   "name": "MmClaimGpuInstanceMemory"
+  },
+  {
+   "slot_va": 5685896,
+   "ordinal": 312,
+   "name": "RtlUnwind"
+  },
+  {
+   "slot_va": 5685900,
+   "ordinal": 95,
+   "name": "KeBugCheck"
+  },
+  {
+   "slot_va": 5685904,
+   "ordinal": 308,
+   "name": "RtlUnicodeStringToAnsiString"
+  },
+  {
+   "slot_va": 5685908,
+   "ordinal": 5,
+   "name": "DbgBreakPoint"
+  },
+  {
+   "slot_va": 5685912,
+   "ordinal": 142,
+   "name": "KeSaveFloatingPointState"
+  },
+  {
+   "slot_va": 5685916,
+   "ordinal": 139,
+   "name": "KeRestoreFloatingPointState"
+  },
+  {
+   "slot_va": 5685920,
+   "ordinal": 23,
+   "name": "ExQueryPoolBlockSize"
+  },
+  {
+   "slot_va": 5685924,
+   "ordinal": 137,
+   "name": "KeRemoveQueueDpc"
+  },
+  {
+   "slot_va": 5685928,
+   "ordinal": 153,
+   "name": "KeSynchronizeExecution"
+  }
+ ]
+}

@@ -1,0 +1,908 @@
+diff --git a/runtime/app/app.h b/runtime/app/app.h
+index 9c1f9e5..a278d2b 100644
+--- a/runtime/app/app.h
++++ b/runtime/app/app.h
+@@ -36,6 +36,11 @@ struct Settings {
+     bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
+     uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
+     uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
++    uint32_t widescreen = 0;           // POP3 port patch: 0 by the output's shape, 1 always 16:9, 2 always 4:3
++    // POP3 port patch: HDR10 output (Direct3D 12), the brightness of SDR white and of the brightest highlight
++    bool hdr = false;
++    uint32_t hdr_paper_white = 200;  // nits
++    uint32_t hdr_peak = 1000;        // nits
+     std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
+ };
+ 
+diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
+index fef8136..994187f 100644
+--- a/runtime/app/settings.cpp
++++ b/runtime/app/settings.cpp
+@@ -74,6 +74,10 @@ void Load() {
+     s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
+     s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
+     s.join_ip = t["join_ip"].value_or(s.join_ip);
++    s.hdr = t["hdr"].value_or(s.hdr);
++    s.hdr_paper_white = std::clamp(t["hdr_paper_white"].value_or(s.hdr_paper_white), 80u, 500u);
++    s.hdr_peak = std::clamp(t["hdr_peak"].value_or(s.hdr_peak), 400u, 4000u);
++    s.widescreen = std::min(t["widescreen"].value_or(s.widescreen), 2u);
+     s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
+     for (const Option& o : kGame.options) {
+         if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
+@@ -99,6 +103,10 @@ toml::table Table() {
+                   {"dump_textures", s.dump_textures},
+                   {"texture_dump_format", int64_t(s.texture_dump_format)},
+                   {"join_ip", s.join_ip},
++                  {"hdr", s.hdr},
++                  {"hdr_paper_white", int64_t(s.hdr_paper_white)},
++                  {"hdr_peak", int64_t(s.hdr_peak)},
++                  {"widescreen", int64_t(s.widescreen)},
+                   {"audio_output", int64_t(s.audio_output)}};
+     for (const Option& o : kGame.options) {
+         if (o.flag) t.insert(o.key, *o.flag);
+@@ -170,6 +178,9 @@ Mode CachedOutput() {
+ 
+ // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
+ bool Widescreen() {
++    // POP3 port patch: a forced shape holds for the run, the title reads it once at boot
++    static const uint32_t forced = Get().widescreen;
++    if (forced) return forced == 1;
+     Mode m = CachedOutput();
+     return m.width * 2 >= m.height * 3;  // 3:2 or wider
+ }
+diff --git a/runtime/core/log.cpp b/runtime/core/log.cpp
+index 7e6507d..840ac10 100644
+--- a/runtime/core/log.cpp
++++ b/runtime/core/log.cpp
+@@ -52,7 +52,9 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
+ const std::string& Path() { return g_path; }
+ 
+ void Write(Level lv, const char* fmt, ...) {
+-    if (!kVerbose && lv < Level::Error) return;
++    // POP3 port patch: XBE_LOG_INFO=1 keeps Info and Warn lines in a release build's log, for bring-up
++    static const bool info = std::getenv("XBE_LOG_INFO") != nullptr;
++    if (!kVerbose && lv < Level::Error && !(info && lv >= Level::Info)) return;
+     char msg[4096];
+     va_list ap;
+     va_start(ap, fmt);
+@@ -68,7 +70,7 @@ void Write(Level lv, const char* fmt, ...) {
+     n = std::min(n, int(sizeof(line)) - 1);
+     if (g_file) {
+         std::fwrite(line, 1, size_t(n), g_file);
+-        if (lv >= Level::Warn) std::fflush(g_file);
++        if (lv >= Level::Warn || info) std::fflush(g_file);
+     }
+     std::fwrite(line, 1, size_t(n), stderr);
+ }
+diff --git a/runtime/gpu/backend.h b/runtime/gpu/backend.h
+index f09a483..a428659 100644
+--- a/runtime/gpu/backend.h
++++ b/runtime/gpu/backend.h
+@@ -84,4 +84,9 @@ inline std::atomic<uint64_t> g_perf_sync_late{0}, g_perf_sync_block{0};  // read
+ // F3: save the next frame, every draw and target, under diag::CaptureDir
+ inline std::atomic<bool> g_capture{false};
+ 
++// POP3 port patch: HDR output as the renderer has it, for the settings menu
++enum HdrState : int { kHdrOff, kHdrOn, kHdrNoDisplay, kHdrNoRenderer };
++inline std::atomic<int> g_hdr_state{kHdrOff};
++inline std::atomic<int> g_hdr_display_peak{0};  // nits the display reports, 0 unknown
++
+ }  // namespace gpu
+diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
+index 88d8079..6a98560 100644
+--- a/runtime/gpu/backend_common.cpp
++++ b/runtime/gpu/backend_common.cpp
+@@ -72,6 +72,12 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
+ void FillTexelConstants(int i, const TextureDesc& d, const StageInfo& stages, DrawConstants& c) {
+     c.texsize[i][0] = float(d.width);
+     c.texsize[i][1] = float(d.height);
++    if (stages.sub[i][0] > 0) {  // POP3 port patch: a part of a larger target
++        c.texsize[i][0] = stages.sub[i][0];
++        c.texsize[i][1] = stages.sub[i][1];
++        c.texsize[i][2] = stages.sub[i][2] / stages.sub[i][0];
++        c.texsize[i][3] = stages.sub[i][3] / stages.sub[i][1];
++    }
+     if (!stages.rt[i]) return;
+     float k = stages.k[i];
+     // a 3 console texel box per tap keeps the console chain's glow width and brightness
+@@ -733,6 +739,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+         for (uint32_t k = 0; k < n * 4; k++) fprintf(cap.file, " %g", a.vertices[v * n * 4 + k]);
+         fprintf(cap.file, " ]");
+     }
++    // POP3 port patch: vertices the input assembler reads raw, four of the first buffer as floats
++    if (a.vertices.empty() && a.buffer_count) {
++        const auto& vb = a.buffers[0];
++        const float* fp = reinterpret_cast<const float*>(vb.src);
++        fprintf(cap.file, " raw stride %u:", unsigned(vb.stride));
++        for (uint32_t k = 0; fp && vb.stride && k < std::min<uint32_t>(vb.stride * 4, vb.bytes) / 4; k++) {
++            if (k && k * 4 % vb.stride == 0) fprintf(cap.file, " |");
++            fprintf(cap.file, " %g", fp[k]);
++        }
++    }
+     for (int r = 0; r < kVsConstants; r++) {
+         const auto& v = s.vsc[r];
+         if (v[0] || v[1] || v[2] || v[3]) {
+@@ -780,6 +796,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
+             cap.i++, s.rt.data, d.ds, d.prim, d.count, s.vs_handle, s.ps ? s.ps->handle : 0, k.blend, k.src, k.dst,
+             k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2],
+             c.pc[0][3]);
++    // POP3 port patch: the target's size and the viewport
++    uint32_t tw = 0, th = 0;
++    SurfaceSize(s.rt.header ? s.rt : s.zs, tw, th);
++    fprintf(cap.file, " size %ux%u vp %u %u %u %u", tw, th, unsigned(s.viewport.x), unsigned(s.viewport.y), unsigned(s.viewport.w),
++            unsigned(s.viewport.h));
+ }
+ 
+ // small draws: their inputs and constants; then ends the draw's line
+diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
+index 0186e49..77ed9d2 100644
+--- a/runtime/gpu/backend_common.h
++++ b/runtime/gpu/backend_common.h
+@@ -168,6 +168,9 @@ struct StageInfo {
+     bool rt[4] = {};            // stage samples a render target
+     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
+     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
++    // POP3 port patch: the stage reads a part of a larger target: the target's console size, then the part's left
++    // and top in console texels; a width of 0 otherwise
++    float sub[4][4] = {};
+ };
+ 
+ // a smaller depth surface's console size, above the address bits
+diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
+index 7945608..a5dfa7c 100644
+--- a/runtime/gpu/d3d12.cpp
++++ b/runtime/gpu/d3d12.cpp
+@@ -55,6 +55,40 @@ constexpr uint64_t kUploadReserve = 8ull << 20;
+ constexpr uint32_t kSrvCount = 3 * 32768;
+ constexpr uint32_t kSamplerCount = 2048;
+ constexpr uint32_t kRtvCount = 1024;
++
++// POP3 port patch: the SDR frame and the UI into an HDR10 swap chain. The frame's white lands on the paper white and
++// its brightest parts are stretched towards the peak; the UI stays at paper white.
++constexpr const char* kHdrOutHlsl = R"(
++cbuffer P : register(b1) { float4 p0; };
++Texture2D frame : register(t0);
++Texture2D ui : register(t1);
++float4 vs(uint id : SV_VertexID) : SV_Position {
++    float2 t = float2((id << 1) & 2, id & 2);
++    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
++}
++static const float3x3 k709To2020 = {0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0114, 0.0164, 0.0880, 0.8956};
++float3 to_linear(float3 c) { return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c)); }
++float3 pq(float3 nits) {
++    float3 y = pow(saturate(nits / 10000), 0.1593017578125);
++    return pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
++}
++// p0.x: paper white nits, p0.y: peak nits
++float4 psmain(float4 pos : SV_Position) : SV_Target {
++    int3 px = int3(pos.xy, 0);
++    float3 f = to_linear(saturate(frame.Load(px).rgb));
++    // highlights only: the gain is 1 through the midtones and reaches peak / paper at full white, hue kept
++    float top = max(f.r, max(f.g, f.b));
++    float gain = 1 + (max(p0.y / p0.x, 1) - 1) * pow(top, 5);
++    float3 nits = min(f * p0.x * gain, p0.y);
++    float4 u = ui.Load(px);
++    // the UI is blended as on an SDR screen, in gamma space with white at paper white; under it the frame loses
++    // its highlight gain, or bright pixels would shine through a panel
++    float a = saturate(u.a);
++    nits = lerp(nits, f * p0.x, a);
++    float3 g = pow(nits / p0.x, 1 / 2.2) * (1 - a) + u.rgb;
++    return float4(pq(mul(k709To2020, pow(g, 2.2) * p0.x)), 1);
++}
++)";
+ constexpr uint32_t kDsvCount = 256;
+ constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
+ constexpr uint32_t kNoQuery = ~0u;
+@@ -341,6 +375,10 @@ private:
+     // Present, in call order, each callee right after its caller; DrawFrame runs the two after it
+     void FinishCapture(const Surface& front);
+     void ResizeSwap();
++    // POP3 port patch: HDR10 output
++    bool DisplayHdr();
++    bool EnsureHdrTargets();
++    void DrawHdrFrame(Target* t, uint32_t bi);
+     void UploadGammaRamp();
+     void DrawFrame(Target* t, uint32_t bi);
+     void BlitFrame(Target& t);
+@@ -489,6 +527,15 @@ private:
+     uint32_t guest_w_ = 640;
+     uint32_t guest_h_ = 480;
+     uint32_t bb_w_ = 0;
++    // POP3 port patch: HDR10 output. The frame and the UI are drawn into two SDR targets the size of the
++    // back buffer, then encoded together
++    bool hdr_out_ = false;      // the swap chain is HDR10
++    bool hdr_display_ = false;  // Windows HDR is on for the window's display, as last looked up
++    uint64_t hdr_checked_ = 0;  // presents_ at that look up
++    ComPtr<ID3D12Resource> hdr_frame_, hdr_ui_;
++    D3D12_RESOURCE_STATES hdr_frame_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    D3D12_RESOURCE_STATES hdr_ui_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    uint32_t hdr_w_ = 0, hdr_h_ = 0;
+     uint32_t bb_h_ = 0;
+     float scale_ = 1.0f;
+     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
+@@ -637,7 +684,7 @@ void D3D12Backend::CreateBackBufferViews() {
+ void D3D12Backend::CreateHeaps() {
+     srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
+     smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
+-    rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvCount + kFrames, false, rtv_heap_);
++    rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvCount + kFrames + 2, false, rtv_heap_);
+     dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
+     CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
+     for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
+@@ -926,7 +973,9 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
+ }
+ 
+ bool D3D12Backend::BindTargets(const State& s) {
+-    Target* rt = EnsureTarget(s.rt, false);
++    // POP3 port patch: a colour surface without memory is no target, the draw is depth only (the title's shadow map
++    // pass sets such a surface of another size, which dropped the depth buffer below)
++    Target* rt = s.rt.data ? EnsureTarget(s.rt, false) : nullptr;
+     Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
+     if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
+     if (!rt && !ds) return false;
+@@ -1595,6 +1644,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+     stages.rt[stage] = false;
+     stages.k[stage] = 1;
+     stages.wide[stage] = 0;
++    for (float& f : stages.sub[stage]) f = 0;
+     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+     sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+@@ -1611,7 +1661,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+     if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
+     auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
+     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
+-        return BindTargetTexture(s, stage, d, tit->second, box, stages);
++        // POP3 port patch: a smaller linear texture at a target's address is the target's top left part
++        Target& t = tit->second;
++        if (!t.depth && d.linear && (t.gw != d.width || t.gh != d.height) && d.pitch == GuestPitch(t.gw)) {
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++        }
++        return BindTargetTexture(s, stage, d, t, box, stages);
++    }
++    // POP3 port patch: a linear texture laid inside a colour target's memory with the target's pitch is a part of
++    // that target (the title's glow passes shrink into corners of one surface and read them back)
++    if (d.linear && !fi.depth && !fi.compressed && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (t.depth || d.data <= t.data || d.data >= t.data + t.bytes) continue;
++            uint32_t pitch = GuestPitch(t.gw);
++            if (d.pitch != pitch || pitch != t.gw * 4) continue;
++            uint32_t off = d.data - t.data;
++            uint32_t x = off % pitch / 4;
++            uint32_t y = off / pitch;
++            if (x + d.width > t.gw || y + d.height > t.gh) continue;
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++            stages.sub[stage][2] = float(x);
++            stages.sub[stage][3] = float(y);
++            return BindTargetTexture(s, stage, d, t, box, stages);
++        }
++    }
++    // POP3 port patch: a depth texture smaller than the depth surface at its address reads that surface's top left
++    // (the title's shadow map is a 512x512 view of a 1024x512 surface)
++    if (d.linear && fi.depth && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (!t.depth || t.data != d.data || d.width > t.gw || d.height > t.gh) continue;
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++            return BindTargetTexture(s, stage, d, t, box, stages);
++        }
+     }
+     return BindGuestTexture(s, stage, d, fi, stages);
+ }
+@@ -1783,7 +1867,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+         bool tg = targets_.count(SizedTargetKey(d.data, Format(d.format).depth, d.width, d.height));
+         fprintf(cap_.file, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height,
+                 tg ? " target" : "", res ? "" : " unbound");
+-        if (res && !tg && stages.info[i].kind == kTex2D && cap_.seen.insert(d.data).second) {
++if (res && !tg && stages.info[i].kind == kTex2D && cap_.seen.insert(d.data).second) {
+             cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
+         }
+     }
+@@ -2241,13 +2325,27 @@ void D3D12Backend::ResizeSwap() {
+     GetClientRect(hwnd, &rc);
+     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
+     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
+-    if (w == bb_w_ && h == bb_h_) return;
++    // POP3 port patch: the swap chain is HDR10 while the setting is on and Windows HDR is on for the display
++    bool hdr = app::Get().hdr && DisplayHdr();
++    g_hdr_state = hdr ? kHdrOn : app::Get().hdr ? kHdrNoDisplay : kHdrOff;
++    if (w == bb_w_ && h == bb_h_ && hdr == hdr_out_) return;
+     Flush();
+     for (auto& f : frames_) {
+         if (f.fence) WaitFence(f.fence);
+     }
+     for (auto& b : bb_) b.Reset();
+-    swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
++    HRESULT hr = swap_->ResizeBuffers(kFrames, w, h, hdr ? kHdr10Format : DXGI_FORMAT_B8G8R8A8_UNORM,
++                                      tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
++    if (SUCCEEDED(hr) && hdr) hr = swap_->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
++    if (FAILED(hr) && hdr) {
++        LOGE("d3d12: no HDR10 swap chain (%08lX), staying SDR", hr);
++        hdr = false;
++        g_hdr_state = kHdrNoDisplay;
++        swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
++    }
++    if (!hdr) swap_->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
++    if (hdr != hdr_out_) LOGR("d3d12: HDR output %s", hdr ? "on" : "off");
++    hdr_out_ = hdr;
+     CreateBackBufferViews();
+     bb_w_ = w;
+     bb_h_ = h;
+@@ -2256,6 +2354,13 @@ void D3D12Backend::ResizeSwap() {
+ void D3D12Backend::FinishCapture(const Surface& front) {
+     CapStep(Surface{});
+     if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
++    // POP3 port patch: depth targets as they stand at the end of the frame
++    for (auto& [key, t] : targets_) {
++        if (!t.depth) continue;
++        char name[48];
++        snprintf(name, sizeof(name), "depth_%08X_%ux%u", t.data, t.gw, t.gh);
++        CapSave(t, name);
++    }
+     for (auto& t : cap_tex_) {
+         char name[32];
+         snprintf(name, sizeof(name), "tex_%08X", t.data);
+@@ -2320,7 +2425,101 @@ void D3D12Backend::RenderUi() {
+     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cl_.Get());
+ }
+ 
++// Windows HDR on the window's display, looked up again every couple of seconds. A factory made before Windows HDR
++// was switched no longer tells, so each look up makes its own.
++bool D3D12Backend::DisplayHdr() {
++    constexpr uint64_t kEvery = 120;
++    if (hdr_checked_ && presents_ - hdr_checked_ < kEvery) return hdr_display_;
++    hdr_checked_ = presents_ + 1;
++    hdr_display_ = false;
++    static const bool forced = std::getenv("XBE_HDR_FORCE") != nullptr;  // test aid: HDR10 out on an SDR display
++    if (forced) return hdr_display_ = true;
++    HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
++    ComPtr<IDXGIFactory4> f;
++    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)))) return false;
++    ComPtr<IDXGIAdapter1> a;
++    for (UINT ai = 0; f->EnumAdapters1(ai, &a) == S_OK; ai++) {
++        ComPtr<IDXGIOutput> o;
++        for (UINT oi = 0; a->EnumOutputs(oi, &o) == S_OK; oi++) {
++            ComPtr<IDXGIOutput6> o6;
++            DXGI_OUTPUT_DESC1 d{};
++            if (FAILED(o.As(&o6)) || FAILED(o6->GetDesc1(&d)) || d.Monitor != mon) continue;
++            hdr_display_ = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
++            g_hdr_display_peak = hdr_display_ ? int(d.MaxLuminance) : 0;
++            return hdr_display_;
++        }
++    }
++    return false;
++}
++
++// the two SDR targets the HDR pass reads, at the back buffer's size
++bool D3D12Backend::EnsureHdrTargets() {
++    if (hdr_frame_ && hdr_ui_ && hdr_w_ == bb_w_ && hdr_h_ == bb_h_) return true;
++    if (hdr_frame_) CurrentFrame().garbage.push_back(hdr_frame_);
++    if (hdr_ui_) CurrentFrame().garbage.push_back(hdr_ui_);
++    hdr_frame_.Reset();
++    hdr_ui_.Reset();
++    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
++    D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_B8G8R8A8_UNORM, bb_w_, bb_h_);
++    td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++    D3D12_CLEAR_VALUE cv{};
++    cv.Format = td.Format;
++    cv.Color[3] = 1;
++    hdr_frame_state_ = hdr_ui_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, hdr_frame_state_, &cv,
++                                             IID_PPV_ARGS(&hdr_frame_)))) {
++        return false;
++    }
++    cv.Color[3] = 0;
++    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, hdr_ui_state_, &cv, IID_PPV_ARGS(&hdr_ui_)))) {
++        hdr_frame_.Reset();
++        return false;
++    }
++    dev_->CreateRenderTargetView(hdr_frame_.Get(), nullptr, Cpu(rtv_heap_.Get(), kRtvCount + kFrames, rtv_inc_));
++    dev_->CreateRenderTargetView(hdr_ui_.Get(), nullptr, Cpu(rtv_heap_.Get(), kRtvCount + kFrames + 1, rtv_inc_));
++    hdr_w_ = bb_w_;
++    hdr_h_ = bb_h_;
++    return true;
++}
++
++// the frame and the UI drawn apart, then encoded into the HDR10 back buffer
++void D3D12Backend::DrawHdrFrame(Target* t, uint32_t bi) {
++    D3D12_CPU_DESCRIPTOR_HANDLE fh = Cpu(rtv_heap_.Get(), kRtvCount + kFrames, rtv_inc_);
++    D3D12_CPU_DESCRIPTOR_HANDLE uh = Cpu(rtv_heap_.Get(), kRtvCount + kFrames + 1, rtv_inc_);
++    float black[4] = {0, 0, 0, 1}, clear[4] = {0, 0, 0, 0};
++    Transition(hdr_frame_.Get(), hdr_frame_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    cl_->ClearRenderTargetView(fh, black, 0, nullptr);
++    cl_->OMSetRenderTargets(1, &fh, FALSE, nullptr);
++    bound_rt_ = bound_ds_ = nullptr;
++    if (t) BlitFrame(*t);
++    Transition(hdr_ui_.Get(), hdr_ui_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    cl_->ClearRenderTargetView(uh, clear, 0, nullptr);
++    cl_->OMSetRenderTargets(1, &uh, FALSE, nullptr);
++    SetFullViewport(bb_w_, bb_h_);
++    RenderUi();
++    // ImGui set its own heap; back to the renderer's
++    ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get(), smp_heap_.Get()};
++    cl_->SetDescriptorHeaps(2, heaps);
++    cl_->SetGraphicsRootSignature(root_.Get());
++    binds_ = {};
++    Transition(hdr_frame_.Get(), hdr_frame_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    Transition(hdr_ui_.Get(), hdr_ui_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
++    Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    ID3D12Resource* const src[3] = {hdr_frame_.Get(), hdr_ui_.Get(), nullptr};
++    const DXGI_FORMAT fmt[3] = {kBgra, kBgra, kBgra};
++    const app::Settings& set = app::Get();
++    float p[8] = {float(set.hdr_paper_white), float(std::max(set.hdr_peak, set.hdr_paper_white))};
++    Pass(kHdrOutHlsl, "psmain", kHdr10Format, Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_), bb_w_, bb_h_, src, fmt, p,
++         -1);
++    Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
++}
++
+ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
++    if (hdr_out_ && EnsureHdrTargets()) {
++        DrawHdrFrame(t, bi);
++        return;
++    }
+     D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
+     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
+     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
+diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
+index 2bd0667..8b04f64 100644
+--- a/runtime/gpu/shaders.cpp
++++ b/runtime/gpu/shaders.cpp
+@@ -906,8 +906,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
+         else s += F("        oT%d = float4(tc.xy, %s, 1);\n", t, count >= 3 ? "tc.z" : "0");
+         s += "    }\n";
+     }
++    // POP3 port patch: screen space vertices are fogged by their specular alpha, not through the fog table; without
++    // a specular colour there is no fog (the title draws its full screen passes with fog left on)
++    if (pretransformed) {
++        s += "    oFog = " + ((regs >> 4) & 1 ? std::string("i.v4.wwww") : std::string("float4(1,1,1,1)")) + ";\n";
++        std::string end = kVsEpilogue;
++        const std::string table = "o.fogamt = fogfactor(oFog.x);";
++        size_t at = end.find(table);
++        if (at != std::string::npos) end.replace(at, table.size(), "o.fogamt = oFog.x;");
++        return s + end;
++    }
+     s += "    oFog = " + v(5, "float4(0,0,0,0)") + ";\n";
+-    if (pretransformed) return s + kVsEpilogue;
+     s += R"(
+     VOut o;
+     // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
+diff --git a/runtime/gpu/state.h b/runtime/gpu/state.h
+index cb41514..aaef0a1 100644
+--- a/runtime/gpu/state.h
++++ b/runtime/gpu/state.h
+@@ -131,6 +131,7 @@ struct VertexShader {
+     std::vector<uint32_t> program;  // 4 dwords per instruction
+     uint32_t program_type = 0;      // 0x2078 vertex, 0x7378 state, 0x7778 read/write
+     uint64_t hash = 0;
++    bool pretransformed = false;  // immediate mode vertices of an XYZRHW format (POP3 port patch)
+     // stream layout parsed from the declaration: register -> stream, offset, type
+     struct Input {
+         int stream = -1;
+diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
+index 0b95c4b..ca5e6fc 100644
+--- a/runtime/gpu/vertex.cpp
++++ b/runtime/gpu/vertex.cpp
+@@ -217,7 +217,8 @@ const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
+ 
+ // D3DFVF: an FVF handle with position XYZRHW
+ bool Pretransformed(const State& s) {
+-    return !(s.vs_handle & 1) && (s.vs_handle & 0xE) == 0x4;
++    if (s.vs_handle & 1) return s.vs && s.vs->pretransformed;  // POP3 port patch: immediate mode XYZRHW
++    return (s.vs_handle & 0xE) == 0x4;
+ }
+ 
+ IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
+diff --git a/runtime/kernel/files.cpp b/runtime/kernel/files.cpp
+index cee63cb..af2adec 100644
+--- a/runtime/kernel/files.cpp
++++ b/runtime/kernel/files.cpp
+@@ -5,6 +5,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <map>
++#include <mutex>
+ 
+ #include "kernel/disc.h"
+ #include "kernel/kernel.h"
+@@ -26,6 +27,18 @@ std::string Upper(std::string s) {
+     return s;
+ }
+ 
++// POP3 port patch: the movie file opened last, see LastMovieOpened
++std::mutex g_movie_lock;
++std::string g_movie;
++
++void NoteMovie(const std::string& name) {
++    std::string u = name;
++    for (char& ch : u) ch = char(std::toupper(static_cast<unsigned char>(ch)));
++    if (u.size() < 4 || u.compare(u.size() - 4, 4, ".BIK") != 0) return;
++    std::lock_guard<std::mutex> lock(g_movie_lock);
++    g_movie = u;
++}
++
+ std::string Normalize(std::string p) {
+     std::replace(p.begin(), p.end(), '/', '\\');
+     std::string out;
+@@ -299,12 +312,18 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+     f->dir = e->dir;
+     W32(handle_out, NewHandle(f));
+     IoStatus(iosb, kSuccess, 1);
++    NoteMovie(name);
+     LOG_FIRST(400, "open %s", name.c_str());
+     return kSuccess;
+ }
+ 
+ }  // namespace
+ 
++std::string LastMovieOpened() {
++    std::lock_guard<std::mutex> lock(g_movie_lock);
++    return g_movie;
++}
++
+ std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle) { return Resolve(xbox_path, root_handle).host; }
+ 
+ bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
+@@ -422,6 +441,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+     f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
+     W32(handle_out, NewHandle(f));
+     IoStatus(iosb, kSuccess, info);
++    NoteMovie(name);
+     LOG_FIRST(400, "open %s", name.c_str());
+     return kSuccess;
+ }
+diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
+index 163ea09..f3050f7 100644
+--- a/runtime/kernel/kernel.h
++++ b/runtime/kernel/kernel.h
+@@ -186,6 +186,8 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir);
+ bool CreateSymbolicLink(const std::string& link, const std::string& target);
+ bool DeleteSymbolicLink(const std::string& link);
+ std::string QuerySymbolicLink(const std::string& link);
++// POP3 port patch: upper case name of the .bik file opened last, empty before the first
++std::string LastMovieOpened();
+ std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle);  // host path or empty
+ bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out);  // from a host folder or the disc image
+ 
+diff --git a/runtime/xdk/bink.cpp b/runtime/xdk/bink.cpp
+index 001d1e1..c45519f 100644
+--- a/runtime/xdk/bink.cpp
++++ b/runtime/xdk/bink.cpp
+@@ -1,6 +1,10 @@
+ // BinkGetSummary divides bytes read * 1000 by the read time in ms + 1. Host reads take under a millisecond,
+ // the time stays 0 and the quotient of a large movie overflows the 32 bit div. Raise the time just enough.
++#include <cstdlib>
++#include <cctype>
+ #include <mutex>
++#include <string>
++#include <unordered_map>
+ #include <unordered_set>
+ 
+ #include "xdk/hle.h"
+@@ -27,6 +31,35 @@ constexpr hle::Va kBinkWait = SYM(BinkWait);
+ std::mutex g_held_lock;
+ std::unordered_set<uint32_t> g_held;  // movies whose frame was not decoded this game frame
+ 
++
++// POP3 port patch: movies to end at once, by the file opened last when a movie's first frame is stepped
++std::unordered_map<uint32_t, bool> g_skipped;
++
++bool SkippedMovie(uint32_t bink) {
++    static const std::string list = [] {
++        const char* e = std::getenv("XBE_SKIP_MOVIES");
++        std::string l = e ? e : "LOGORP";
++        for (char& ch : l) ch = char(std::toupper(static_cast<unsigned char>(ch)));
++        return l == "NONE" ? std::string() : l;
++    }();
++    if (list.empty()) return false;
++    std::lock_guard<std::mutex> lock(g_held_lock);
++    auto it = g_skipped.find(bink);
++    if (it != g_skipped.end() && kernel::R32(bink + 0x0C) > 1) return it->second;
++    std::string name = kernel::LastMovieOpened();
++    bool skip = false;
++    for (size_t at = 0; at <= list.size() && !name.empty();) {
++        size_t end = list.find(',', at);
++        if (end == std::string::npos) end = list.size();
++        std::string part = list.substr(at, end - at);
++        if (!part.empty() && name.find(part) != std::string::npos) skip = true;
++        at = end + 1;
++    }
++    if (skip) LOGR("movie skipped: %s", name.c_str());
++    g_skipped[bink] = skip;
++    return skip;
++}
++
+ }  // namespace
+ 
+ X86_EXTERN_FUNC(GUEST_ORIG(BinkDoFrame));
+@@ -52,5 +85,25 @@ X86_FUNC(GUEST(BinkNextFrame)) {
+             return;
+         }
+     }
++    // POP3 port patch: the startup logo movie ends at once. XBE_SKIP_MOVIES names the movies to skip, parts of file
++    // names split by commas ("none" skips nothing); the default is the publisher logo reel
++    if (bink && SkippedMovie(bink)) {
++        static thread_local bool skipping = false;
++        if (!skipping) {
++            skipping = true;
++            // 0x08 frames, 0x0C the frame shown
++            while (R32(bink + 0x0C) + 2 < R32(bink + 0x08)) CallGuest(ctx, SYM(BinkNextFrame), {bink});
++            skipping = false;
++        }
++    }
++    // POP3 port patch, a test aid: XBE_BINK_FAST=n steps n frames at a time (the picture breaks up, the movie ends sooner)
++    static const int fast = std::getenv("XBE_BINK_FAST") ? std::atoi(std::getenv("XBE_BINK_FAST")) : 0;
++    static thread_local bool stepping = false;
++    if (fast > 1 && bink && !stepping) {
++        stepping = true;
++        // 0x08 frames, 0x0C the frame shown
++        for (int i = 1; i < fast && R32(bink + 0x0C) + 2 < R32(bink + 0x08); i++) CallGuest(ctx, SYM(BinkNextFrame), {bink});
++        stepping = false;
++    }
+     GUEST_ORIG(BinkNextFrame)(ctx, base);
+ }
+diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
+index 17f89c4..62bd062 100644
+--- a/runtime/xdk/d3d8.cpp
++++ b/runtime/xdk/d3d8.cpp
+@@ -60,6 +60,10 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
+ #define SYM_D3D_InitDefaultState 0
+ #define HAS_D3D_InitDefaultState 0
+ #endif
++#ifndef SYM_D3DDevice_UpdateOverlay  // POP3 port patch
++#define SYM_D3DDevice_UpdateOverlay FFFFFE10
++#define HAS_D3DDevice_UpdateOverlay 0
++#endif
+ #ifndef SYM_D3DDevice_SetPalette
+ #define SYM_D3DDevice_SetPalette FFFFFE02
+ #define HAS_D3DDevice_SetPalette 0
+@@ -100,6 +104,19 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
+ #define SYM_D3DDevice_SetBackBufferScale FFFFFE0B
+ #define HAS_D3DDevice_SetBackBufferScale 0
+ #endif
++// POP3 port patch
++#ifndef SYM_D3DDevice_SetVertexShaderInputDirect
++#define SYM_D3DDevice_SetVertexShaderInputDirect FFFFFE0D
++#define HAS_D3DDevice_SetVertexShaderInputDirect 0
++#endif
++#ifndef SYM_D3DDevice_BeginPushBuffer
++#define SYM_D3DDevice_BeginPushBuffer FFFFFE0E
++#define HAS_D3DDevice_BeginPushBuffer 0
++#endif
++#ifndef SYM_D3DDevice_EndPushBuffer
++#define SYM_D3DDevice_EndPushBuffer FFFFFE0F
++#define HAS_D3DDevice_EndPushBuffer 0
++#endif
+ #ifndef SYM_D3DDevice_DrawIndexedVerticesUP
+ #define SYM_D3DDevice_DrawIndexedVerticesUP FFFFFE0C
+ #define HAS_D3DDevice_DrawIndexedVerticesUP 0
+@@ -244,6 +261,9 @@ bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are
+ void UpdateViewportConstants() {
+     auto& v = g_state.viewport;
+     g_state.zscale = ZScale(g_state.zs);
++    // POP3 port patch: the library's SetRenderTarget stores the depth buffer's scale in the device, where the
++    // library's viewport code the title runs reads it (the shadow map is 16 bit, the scene's buffer 24)
++    if (kDevZScale != xdk::kUnknown) std::memcpy(HostPtr(kDevice + kDevZScale), &g_state.zscale, 4);
+     float hw = v.w * 0.5f, hh = v.h * 0.5f;
+     if (!g_own_constants) {
+         g_state.vsc[58] = {hw, -hh, (v.max_z - v.min_z) * g_state.zscale, 0};
+@@ -542,6 +562,9 @@ HLE_STDCALL(D3DDevice_SetBackBufferScale, 2) {
+     return 0;
+ }
+ HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
++// POP3 port patch: (surface, source rect, destination rect, colour key on, colour key). The library writes the
++// video overlay's registers, which the host has none of
++HLE_STDCALL(D3DDevice_UpdateOverlay, 5) { return 0; }
+ // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
+ // fade from it at its first frames
+ HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
+@@ -1210,11 +1233,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+ 
+ // drawing
+ 
++// ---- POP3 port patch -------------------------------------------------------------------------------------------
++// SetVertexShaderInputDirect(format, streams, inputs): the vertex attribute format and the streams come apart from
++// the bound shader, whose program keeps running; a null format ends it. D3DVERTEXATTRIBUTEFORMAT is 16 slots of
++// stream, offset, D3DVSDT type, tessellation; D3DSTREAM_INPUT is vertex buffer, stride, byte offset.
++// Begin/EndPushBuffer record the draws between them, RunPushBuffer draws them again: the title keeps such a buffer
++// per static mesh, and copies its data to a buffer of the right size, so the data carries the recording's number.
++namespace {
++struct InputOverride {
++    bool on = false;
++    uint32_t format[48] = {};  // 16 x stream, offset, type
++    struct Stream {
++        uint32_t vb = 0, stride = 0, offset = 0;
++    } streams[16];
++    uint32_t count = 0;
++};
++InputOverride g_input;
++uint32_t g_input_headers[16] = {};
++
++// the override's layout and streams in g_state for the draws of its scope
++struct InputScope {
++    bool on;
++    std::shared_ptr<gpu::VertexShader> vs;
++    uint32_t handle = 0;
++    decltype(g_state.streams) streams;
++
++    explicit InputScope(const InputOverride& in) : on(in.on) {
++        if (!on) return;
++        struct Made {
++            std::shared_ptr<gpu::VertexShader> from, vs;
++        };
++        // the render thread tells shaders apart by pointer: one object per program and format
++        static std::map<std::pair<gpu::VertexShader*, uint64_t>, Made> made;
++        vs = g_state.vs;
++        handle = g_state.vs_handle;
++        streams = g_state.streams;
++        auto from = (handle & 1) ? vs : nullptr;
++        uint64_t key = 1469598103934665603ull;
++        auto mix = [&](uint32_t v) { key = (key ^ v) * 1099511628211ull; };
++        for (uint32_t v : in.format) mix(v);
++        for (uint32_t i = 0; i < 16; i++) mix(i < in.count ? in.streams[i].stride : 0);
++        Made& m = made[{from.get(), key}];
++        if (!m.vs) {
++            m.from = from;
++            m.vs = std::make_shared<gpu::VertexShader>();
++            if (from) {
++                m.vs->program = from->program;
++                m.vs->program_type = from->program_type;
++            }
++            for (uint32_t r = 0; r < 16; r++) {
++                uint32_t stream = in.format[r * 3], type = in.format[r * 3 + 2];
++                if (type != 0x02 && stream < in.count) m.vs->inputs[r] = {int(stream), in.format[r * 3 + 1], type};  // 2: D3DVSDT_NONE
++            }
++            for (uint32_t i = 0; i < in.count; i++) m.vs->stream_stride[i] = in.streams[i].stride;
++        }
++        g_state.vs = m.vs;
++        g_state.vs_handle = handle | 1;
++        for (uint32_t i = 0; i < 16; i++) g_state.streams[i] = {};
++        for (uint32_t i = 0; i < in.count; i++) {
++            const auto& st = in.streams[i];
++            if (!st.vb) continue;
++            uint32_t& h = g_input_headers[i];
++            if (!h) {
++                h = mem::AllocSystem(20);
++                std::memset(HostPtr(h), 0, 20);
++            }
++            // a header of its own, the data moved by the offset; the title's buffer rides along so a lock of it waits
++            std::memcpy(HostPtr(h), HostPtr(st.vb), 12);
++            W32(h + 4, R32(st.vb + 4) + st.offset);
++            g_state.streams[i] = {h, st.stride};
++            if (i < 8) g_state.streams[8 + i] = {st.vb, 0};
++        }
++    }
++    ~InputScope() {
++        if (!on) return;
++        g_state.vs = vs;
++        g_state.vs_handle = handle;
++        g_state.streams = streams;
++    }
++};
++
++struct Recorded {
++    InputOverride input;
++    struct Draw {
++        uint32_t prim, start, count;
++        bool indexed;
++        std::vector<uint16_t> indices;
++    };
++    std::vector<Draw> draws;
++};
++constexpr uint32_t kRecordedHead = 0x00040100, kRecordedTag = 0xD1000000, kRecordedMask = 0xFF000000;  // a no operation and its value
++std::vector<std::unique_ptr<Recorded>> g_recorded;
++Recorded* g_recording = nullptr;
++uint32_t g_recording_buffer = 0;
++
++// true: the draw went to the recording
++bool RecordDraw(uint32_t prim, uint32_t start, uint32_t count, const uint16_t* indices) {
++    if (!g_recording) return false;
++    if (g_recording->draws.empty()) g_recording->input = g_input;
++    Recorded::Draw d{prim, start, count, indices != nullptr, {}};
++    if (indices) d.indices.assign(indices, indices + count);
++    g_recording->draws.push_back(std::move(d));
++    return true;
++}
++
++void DrawOrRecord(uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
++    if (RecordDraw(prim, start, count, reinterpret_cast<const uint16_t*>(indices))) return;
++    InputScope scope(g_input);
++    if (g_backend) g_backend->Draw(g_state, prim, start, count, indices);
++}
++}  // namespace
++
++HLE_STDCALL(D3DDevice_SetVertexShaderInputDirect, 3) {
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
++    uint32_t format = a[0], count = std::min<uint32_t>(a[1], 16), inputs = a[2];
++    g_input.on = format != 0 && inputs != 0;
++    if (!g_input.on) return 0;
++    for (uint32_t r = 0; r < 16; r++)
++        for (uint32_t k = 0; k < 3; k++) g_input.format[r * 3 + k] = R32(format + r * 16 + k * 4);
++    g_input.count = count;
++    for (uint32_t i = 0; i < 16; i++) {
++        if (i < count) g_input.streams[i] = {R32(inputs + i * 12), R32(inputs + i * 12 + 4), R32(inputs + i * 12 + 8)};
++        else g_input.streams[i] = {};
++    }
++    LOG_FIRST(4, "d3d: SetVertexShaderInputDirect %u streams, stream 0 buffer %08X stride %u offset %u", count, g_input.streams[0].vb,
++              g_input.streams[0].stride, g_input.streams[0].offset);
++    return 0;
++}
++
++HLE_STDCALL(D3DDevice_BeginPushBuffer, 1) {
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
++    g_recorded.push_back(std::make_unique<Recorded>());
++    g_recording = g_recorded.back().get();
++    g_recording_buffer = a[0];
++    return 0;
++}
++
++HLE_STDCALL(D3DDevice_EndPushBuffer, 0) {
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
++    if (!g_recording) return 0;
++    uint32_t data = R32(g_recording_buffer + 4);
++    W32(data, kRecordedHead);
++    W32(data + 4, kRecordedTag | uint32_t(g_recorded.size() - 1));
++    W32(data + 8, 0);
++    W32(g_recording_buffer + 12, 12);  // Size: the commands and a dword after them
++    LOG_FIRST(4, "d3d: push buffer %08X recorded %zu draws", g_recording_buffer, g_recording->draws.size());
++    g_recording = nullptr;
++    g_recording_buffer = 0;
++    return 0;
++}
++// ---- end of POP3 port patch --------------------------------------------------------------------------------------
++
+ HLE_STDCALL(D3DDevice_DrawVertices, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+     Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
+     SyncDeferred();
+-    if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
++    DrawOrRecord(a[0], a[1], a[2], nullptr);
+     return 0;
+ }
+ 
+@@ -1223,7 +1397,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
+     Walk(Dev(kDevPush));
+     SyncDeferred();
+     const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
+-    if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
++    DrawOrRecord(a[0], 0, a[1], indices);
+     return 0;
+ }
+ 
+@@ -1305,12 +1479,14 @@ void EndPrimitive() {
+     uint32_t prim = g_im_prim, count = uint32_t(g_im_vertices.size() / 64), handle = g_state.vs_handle;
+     g_im_prim = 0;
+     if (!prim || !count) return;
+-    if (!(handle & 1) && (handle & 0xE) == 4) LOG_FIRST(1, "d3d: pretransformed immediate mode vertices are not supported");
++    // POP3 port patch: XYZRHW immediate vertices take the pretransformed path (bit 31 of the key keeps them apart)
++    bool rhw = !(handle & 1) && (handle & 0xE) == 4;
+     auto bound = g_state.vs, from = handle & 1 ? bound : nullptr;
+-    Made& m = made[{from.get(), g_im_mask}];
++    Made& m = made[{from.get(), g_im_mask | (rhw ? 0x80000000u : 0)}];
+     if (!m.vs) {
+         m.from = from;
+         m.vs = std::make_shared<gpu::VertexShader>();
++        m.vs->pretransformed = rhw;
+         if (from) {
+             m.vs->program = from->program;
+             m.vs->program_type = from->program_type;
+@@ -1504,6 +1680,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
+     LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
+     if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
+     Walk(Dev(kDevPush));
++    // POP3 port patch: a recorded buffer draws its recording, with the inputs it was recorded with
++    if (size >= 8 && R32(data) == kRecordedHead && (R32(data + 4) & kRecordedMask) == kRecordedTag) {
++        uint32_t id = R32(data + 4) & ~kRecordedMask;
++        if (id >= g_recorded.size() || !g_backend) return 0;
++        const Recorded& rec = *g_recorded[id];
++        SyncDeferred();
++        InputScope scope(rec.input);
++        for (const auto& d : rec.draws)
++            g_backend->Draw(g_state, d.prim, d.start, d.count, d.indexed ? reinterpret_cast<const uint8_t*>(d.indices.data()) : nullptr);
++        return 0;
++    }
+     if (size >= 4) RunCommands(data, data + size - 4);
+     return 0;
+ }
