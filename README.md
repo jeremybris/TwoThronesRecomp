@@ -1,5 +1,7 @@
 # Prince of Persia: The Two Thrones - XBE Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 An unofficial native PC port of the original Xbox version of Prince of Persia: The Two Thrones
 (US-088, title `0x55530058`, XDK 5849, Jade engine), made by static recompilation with
 [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
