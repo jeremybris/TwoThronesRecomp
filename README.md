@@ -102,6 +102,8 @@ Controls, Credits) comes from the game's menu data files (`assets/MENU/*.mgb`). 
 page is up from the game's stack of open menu pages (see `OptionsPageUp` in `src/common/menu.cpp`).
 
 Known problems and things not yet tested:
+- The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the
+  frame rate limit only takes effect below 30.
 - Shaders are compiled the first time the game needs them, which shows as short stutters (bursts of up to
   half a second when a menu or level first appears). They are then kept in `cache\shaders` in the data
   folder, so later runs do not compile them again. Deleting that folder is safe.

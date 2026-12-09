@@ -207,6 +207,8 @@ void DrawMenu() {
         const uint32_t fps_values[] = {30, 60, app::kFpsCapRefresh, 0};
         const char* fps_names[] = {"30", "60", "Monitor refresh rate", "Unlimited"};
         changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 4);
+        // the game speed is tied to the rate the game asks for, so the runtime never goes above it
+        if (uint32_t rate = app::TitleRate()) ImGui::TextDisabled("The game runs at %u; a higher limit changes nothing.", rate);
         changed |= ImGui::Checkbox("Show frame rate", &g_show_fps);
     }
 

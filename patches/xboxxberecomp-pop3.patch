@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..26877b9 100644
+index 9c1f9e5..dbbc13d 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -36,6 +36,11 @@ struct Settings {
@@ -33,6 +33,16 @@ index 9c1f9e5..26877b9 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
+@@ -115,5 +132,9 @@ extern const GameInfo kGame;
+ 
+ // sleeps out the rest of the frame for the fps cap
+ void Pace();
++// POP3 port patch: the title's own frame rate, from the presentation interval it asked the console for (1 a frame
++// each 60 Hz refresh, 2 every second one, ...). Its game speed is tied to it, so Pace never goes above it.
++void SetTitleInterval(uint32_t interval);
++uint32_t TitleRate();  // frames a second, 0 unlimited
+ 
+ }  // namespace app
 diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
 index a9ad5ad..a4a3536 100644
 --- a/runtime/app/game_code.cpp
@@ -181,10 +191,10 @@ index a7ddee4..206194b 100644
                          L" is a different release of the game than this build was made from, and will most likely "
                          L"crash.\n\nStart it anyway?";
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..a082cf5 100644
+index cdd9cdb..e65379d 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
-@@ -7,6 +7,7 @@
+@@ -7,9 +7,11 @@
  #endif
  #include <windows.h>
  #include <dbghelp.h>
@@ -192,7 +202,19 @@ index cdd9cdb..a082cf5 100644
  #include <timeapi.h>
  
  #include <algorithm>
-@@ -49,7 +50,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
++#include <atomic>
+ #include <chrono>
+ #include <csignal>
+ #include <cwchar>
+@@ -19,6 +21,7 @@
+ #include <backends/imgui_impl_win32.h>
+ 
+ #include "app/app.h"
++#include "core/diag.h"
+ #include "core/input.h"
+ #include "core/log.h"
+ #include "gpu/backend.h"
+@@ -49,7 +52,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
          }
          kernel::LogGuestStack(*t->ctx, 256);
      }
@@ -201,7 +223,7 @@ index cdd9cdb..a082cf5 100644
      CreateDirectoryW(dir.c_str(), nullptr);
      SYSTEMTIME t;
      GetLocalTime(&t);
-@@ -179,6 +180,64 @@ std::filesystem::path ExeDir() {
+@@ -179,6 +182,64 @@ std::filesystem::path ExeDir() {
      return std::filesystem::path(p).parent_path();
  }
  
@@ -266,7 +288,43 @@ index cdd9cdb..a082cf5 100644
  int Instance() {
      static const int n = [] {
          const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
-@@ -261,7 +320,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -220,11 +281,35 @@ uint32_t RefreshRate() {
+ 
+ }  // namespace
+ 
++namespace {
++std::atomic<uint32_t> g_title_rate{60};
++}
++
++void SetTitleInterval(uint32_t interval) {
++    uint32_t n = interval & 0xF;  // the low bits count refreshes, also in the "or immediate" intervals
++    uint32_t rate = interval == 0x80000000u ? 0 : 60 / std::max<uint32_t>(n, 1);
++    if (g_title_rate.exchange(rate) != rate) LOGR("Frame rate: the game asks for %u a second (interval %X)", rate, interval);
++}
++
++uint32_t TitleRate() { return g_title_rate; }
++
+ void Pace() {
+     using clock = std::chrono::steady_clock;
+     static clock::time_point next = clock::now();
+     uint32_t cap = Get().fps_cap;
+     if (cap == kFpsCapRefresh) cap = RefreshRate();
++    // POP3 port patch: never faster than the title asked for, or the game itself runs fast
++    if (uint32_t title = g_title_rate; title && (!cap || cap > title)) cap = title;
++    if (diag::Perf()) {
++        static uint32_t count = 0;
++        static ULONGLONG since = GetTickCount64();
++        count++;
++        if (ULONGLONG t = GetTickCount64(); t - since >= 1000) {
++            LOGI("pace: %u swaps in the last second, cap %u", count, cap);
++            count = 0;
++            since = t;
++        }
++    }
+     auto now = clock::now();
+     if (!cap) {
+         next = now;
+@@ -261,7 +346,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -275,7 +333,7 @@ index cdd9cdb..a082cf5 100644
      app::Load();
      if (app::kGame.init) app::kGame.init();
      if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-@@ -270,6 +329,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -270,6 +355,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      app::GameFiles game;
      if (!app::FindGame(game)) return 1;
      if (!app::PrepareGameCode(game)) return 1;
@@ -283,7 +341,7 @@ index cdd9cdb..a082cf5 100644
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
  
-@@ -304,7 +364,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -304,7 +390,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
@@ -376,10 +434,10 @@ index f09a483..a428659 100644
 +
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..48925b7 100644
+index 88d8079..2851149 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
-@@ -72,6 +72,12 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
+@@ -72,6 +72,20 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
  void FillTexelConstants(int i, const TextureDesc& d, const StageInfo& stages, DrawConstants& c) {
      c.texsize[i][0] = float(d.width);
      c.texsize[i][1] = float(d.height);
@@ -389,10 +447,18 @@ index 88d8079..48925b7 100644
 +        c.texsize[i][2] = stages.sub[i][2] / stages.sub[i][0];
 +        c.texsize[i][3] = stages.sub[i][3] / stages.sub[i][1];
 +    }
++    // POP3 port patch: where a depth view of a larger surface ends, for the shadow lookup to stop at
++    c.spread[i][0] = c.spread[i][1] = c.spread[i][2] = c.spread[i][3] = 0;
++    if (stages.info[i].shadow && stages.sub[i][0] > 0) {
++        c.spread[i][0] = (float(d.width) - 0.5f) / stages.sub[i][0];
++        c.spread[i][1] = (float(d.height) - 0.5f) / stages.sub[i][1];
++        c.spread[i][3] = 0.5f / stages.sub[i][1];
++        c.spread[i][2] = 0.5f / stages.sub[i][0];
++    }
      if (!stages.rt[i]) return;
      float k = stages.k[i];
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
-@@ -733,6 +739,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -733,6 +747,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
          for (uint32_t k = 0; k < n * 4; k++) fprintf(cap.file, " %g", a.vertices[v * n * 4 + k]);
          fprintf(cap.file, " ]");
      }
@@ -409,7 +475,7 @@ index 88d8079..48925b7 100644
      for (int r = 0; r < kVsConstants; r++) {
          const auto& v = s.vsc[r];
          if (v[0] || v[1] || v[2] || v[3]) {
-@@ -765,7 +781,7 @@ void StartCapture(CaptureLog& cap) {
+@@ -765,7 +789,7 @@ void StartCapture(CaptureLog& cap) {
      char stamp[32];
      snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
      std::error_code ec;
@@ -418,7 +484,7 @@ index 88d8079..48925b7 100644
      std::filesystem::create_directories(cap.dir, ec);
      cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
      cap.i = cap.rt = 0;
-@@ -780,6 +796,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
+@@ -780,6 +804,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
              cap.i++, s.rt.data, d.ds, d.prim, d.count, s.vs_handle, s.ps ? s.ps->handle : 0, k.blend, k.src, k.dst,
              k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2],
              c.pc[0][3]);
@@ -828,10 +894,38 @@ index 7945608..479b813 100644
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..8b04f64 100644
+index 2bd0667..3ddd3cd 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
-@@ -906,8 +906,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
+@@ -1,4 +1,4 @@
+-#include "gpu/shaders.h"
++﻿#include "gpu/shaders.h"
+ #include "gpu/vertex.h"
+ 
+ #include <algorithm>
+@@ -433,7 +433,7 @@ std::string TexFetch(const PixelKey& k, int i) {
+     };
+     auto depth = [&](const std::string& ref) {
+         std::string uv = TexUv(t, i, F("%s.xy / %s.w", q, q));
+-        std::string rest = F(", %s, %d, i.pos.xy, texsize[%d].xy)", ref.c_str(), t.shadow, i);
++        std::string rest = F(", %s, %d, i.pos.xy, texsize[%d].xy, spread[%d])", ref.c_str(), t.shadow, i, i);
+         return put(F("shadow(tex%d, smp%d, ", i, i) + uv + rest);
+     };
+     std::string s;
+@@ -554,8 +554,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
+ std::string ShaderHooks::Shadow() const {
+     std::string r = g_reversed_depth ? "1 - clamp(z, 0, mx) / mx" : "clamp(z, 0, mx) / mx";
+     return R"(// the sampler compares, a linear filter blends the four results like the console does
+-float4 shadow(Texture2D<float> t, SamplerComparisonState s, float2 uv, float z, int fmt, float2 px, float2 size) {
++float4 shadow(Texture2D<float> t, SamplerComparisonState s, float2 uv, float z, int fmt, float2 px, float2 size, float4 lim) {
+     float mx = fmt == 2 ? 65535.0 : 16777215.0;
++    // POP3 port patch: a view of the top left of a larger surface ends where the view does, and the
++    // sampler's own addressing would read on into the rest of the surface
++    if (lim.x > 0) uv = clamp(uv, lim.zw, lim.xy);
+     return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
+ }
+ )";
+@@ -906,8 +909,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
          else s += F("        oT%d = float4(tc.xy, %s, 1);\n", t, count >= 3 ? "tc.z" : "0");
          s += "    }\n";
      }
@@ -850,6 +944,15 @@ index 2bd0667..8b04f64 100644
      s += R"(
      VOut o;
      // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
+@@ -994,7 +1006,7 @@ std::string PixelHlsl(const PixelKey& k) {
+             std::string cube;
+             if (t.shadow)
+                 body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
+-                        F(", tc%d.z / tc%d.w, %d, i.pos.xy, texsize[%d].xy);\n", i, i, t.shadow, i);
++                        F(", tc%d.z / tc%d.w, %d, i.pos.xy, texsize[%d].xy, spread[%d]);\n", i, i, t.shadow, i, i);
+             else if (t.kind == kTex2D && (t.flags & kTexWide))
+                 body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
+             else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
 diff --git a/runtime/gpu/state.h b/runtime/gpu/state.h
 index cb41514..aaef0a1 100644
 --- a/runtime/gpu/state.h
@@ -1038,7 +1141,7 @@ index 001d1e1..c45519f 100644
      GUEST_ORIG(BinkNextFrame)(ctx, base);
  }
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index 17f89c4..62bd062 100644
+index 17f89c4..3799130 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
 @@ -60,6 +60,10 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
@@ -1082,7 +1185,15 @@ index 17f89c4..62bd062 100644
      float hw = v.w * 0.5f, hh = v.h * 0.5f;
      if (!g_own_constants) {
          g_state.vsc[58] = {hw, -hh, (v.max_z - v.min_z) * g_state.zscale, 0};
-@@ -542,6 +562,9 @@ HLE_STDCALL(D3DDevice_SetBackBufferScale, 2) {
+@@ -279,6 +299,7 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
+     uint32_t auto_depth = R32(pp + 0x20), depth_fmt = R32(pp + 0x24), interval = R32(pp + 0x30);
+     if (!w) w = 640;
+     if (!h) h = 480;
++    app::SetTitleInterval(interval);  // POP3 port patch
+     uint32_t ms = R32(pp + 0x10);  // D3DMULTISAMPLE_TYPE: samples across in bits 4-7, down in bits 0-3
+     g_ms_x = std::max<uint32_t>(ms >> 4 & 0xF, 1);
+     g_ms_y = std::max<uint32_t>(ms & 0xF, 1);
+@@ -542,6 +563,9 @@ HLE_STDCALL(D3DDevice_SetBackBufferScale, 2) {
      return 0;
  }
  HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
@@ -1092,7 +1203,15 @@ index 17f89c4..62bd062 100644
  // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
  // fade from it at its first frames
  HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
-@@ -1210,11 +1233,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -733,6 +757,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
+         SetSimple(method, v);
+         W32(kRenderState + rs * 4, v);  // titles read their states back from the library's table
+     } else if (rs < gpu::kRsMax) {
++        if (rs == gpu::kRsPresentationInterval) app::SetTitleInterval(v);  // POP3 port patch
+         SetComplex(rs, v);
+     }
+     return 0;
+@@ -1210,11 +1235,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  // drawing
  
@@ -1256,7 +1375,7 @@ index 17f89c4..62bd062 100644
      return 0;
  }
  
-@@ -1223,7 +1397,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
+@@ -1223,7 +1399,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
      Walk(Dev(kDevPush));
      SyncDeferred();
      const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
@@ -1265,7 +1384,7 @@ index 17f89c4..62bd062 100644
      return 0;
  }
  
-@@ -1305,12 +1479,14 @@ void EndPrimitive() {
+@@ -1305,12 +1481,14 @@ void EndPrimitive() {
      uint32_t prim = g_im_prim, count = uint32_t(g_im_vertices.size() / 64), handle = g_state.vs_handle;
      g_im_prim = 0;
      if (!prim || !count) return;
@@ -1282,7 +1401,7 @@ index 17f89c4..62bd062 100644
          if (from) {
              m.vs->program = from->program;
              m.vs->program_type = from->program_type;
-@@ -1504,6 +1680,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
+@@ -1504,6 +1682,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
      LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
      if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
      Walk(Dev(kDevPush));
