@@ -1,0 +1,477 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Prince of Persia: The Two Thrones",
+  "repo": "jeremybris/TwoThronesRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Prince of Persia: The Two Thrones for the original Xbox (USA, Europe): its disc image (.iso), or its extracted folder with default.xbe.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "file": "default.xbe",
+        "xdvdfs": "default.xbe"
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "TwoThrones.exe"
+    ],
+    "args": [
+      "--game={input:game}"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "TwoThrones.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}"
+    ],
+    "label": "The game's code, built for this PC from your copy",
+    "done": [
+      "{data}/TwoThrones.dll",
+      "{data}/TwoThrones_built.txt"
+    ]
+  },
+  "saves": [
+    "{data}/hdd/E/UDATA",
+    "{data}/hdd/E/TDATA",
+    "{data}/settings.toml"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
+    }
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/hdd/E"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d12": "11_0"
+      }
+    }
+  },
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Display mode",
+      "group": "Display",
+      "help": "Borderless fills the screen and switches apps quickly. Fullscreen takes the screen for the game alone.",
+      "choices": [
+        {
+          "label": "Borderless",
+          "set": {
+            "display_mode": "'borderless'"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display_mode": "'fullscreen'"
+          }
+        },
+        {
+          "label": "Windowed",
+          "set": {
+            "display_mode": "'windowed'"
+          }
+        }
+      ],
+      "defaults": {
+        "display_mode": "'borderless'"
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "The size of the window or of the fullscreen picture. Desktop uses your screen's own.",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": {
+            "width": "0",
+            "height": "0"
+          }
+        },
+        {
+          "label": "1280 x 720",
+          "set": {
+            "width": "1280",
+            "height": "720"
+          }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": {
+            "width": "1920",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": {
+            "width": "2560",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": {
+            "width": "3840",
+            "height": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "width": "0",
+        "height": "0"
+      }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Widescreen is the game's own 16:9 mode. Changes apply the next time the game starts.",
+      "choices": [
+        {
+          "label": "Auto (by resolution)",
+          "set": {
+            "widescreen": "0"
+          }
+        },
+        {
+          "label": "Widescreen 16:9",
+          "set": {
+            "widescreen": "1"
+          }
+        },
+        {
+          "label": "Standard 4:3",
+          "set": {
+            "widescreen": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "widescreen": "0"
+      }
+    },
+    {
+      "id": "render",
+      "label": "Render resolution",
+      "group": "Graphics",
+      "help": "What the game draws at, as a share of the resolution. Above 100% is sharper and needs a faster graphics card.",
+      "choices": [
+        {
+          "label": "100%",
+          "set": {
+            "render_percent": "100"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "render_percent": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "render_percent": "75"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "render_percent": "150"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "render_percent": "200"
+          }
+        }
+      ],
+      "defaults": {
+        "render_percent": "100"
+      }
+    },
+    {
+      "id": "aniso",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "help": "Sharper textures on floors and walls seen at an angle.",
+      "choices": [
+        {
+          "label": "As the game asks",
+          "set": {
+            "anisotropic_filtering": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anisotropic_filtering": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anisotropic_filtering": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anisotropic_filtering": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "anisotropic_filtering": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic_filtering": "0"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Graphics",
+      "help": "Stops tearing by showing whole frames only.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "true"
+      }
+    },
+    {
+      "id": "fps",
+      "label": "Frame rate limit",
+      "group": "Graphics",
+      "help": "60 is what the port was tested at. The Xbox game ran at 30.",
+      "choices": [
+        {
+          "label": "60",
+          "set": {
+            "fps_cap": "60"
+          }
+        },
+        {
+          "label": "30",
+          "set": {
+            "fps_cap": "30"
+          }
+        },
+        {
+          "label": "Monitor refresh rate",
+          "set": {
+            "fps_cap": "1"
+          }
+        },
+        {
+          "label": "Unlimited",
+          "set": {
+            "fps_cap": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "fps_cap": "60"
+      }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show frame rate",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "show_fps": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "show_fps": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "show_fps": "false"
+      }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR output",
+      "group": "HDR",
+      "help": "Needs an HDR display with Use HDR turned on in Windows, and the Direct3D 12 renderer.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "hdr": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "hdr": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "hdr": "false"
+      }
+    },
+    {
+      "id": "hdr_paper_white",
+      "label": "Paper white",
+      "group": "HDR",
+      "help": "How bright ordinary white is, in nits.",
+      "slider": {
+        "key": "hdr_paper_white",
+        "min": 80,
+        "max": 500,
+        "step": 10,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "hdr_paper_white": "200",
+        "hdr": "false"
+      },
+      "when": {
+        "hdr": "true"
+      }
+    },
+    {
+      "id": "hdr_peak",
+      "label": "Peak brightness",
+      "group": "HDR",
+      "help": "How bright the brightest highlights get, in nits. Your display's own peak is a good value.",
+      "slider": {
+        "key": "hdr_peak",
+        "min": 400,
+        "max": 4000,
+        "step": 50,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "hdr_peak": "1000",
+        "hdr": "false"
+      },
+      "when": {
+        "hdr": "true"
+      }
+    },
+    {
+      "id": "skip_logos",
+      "label": "Startup logos",
+      "group": "Movies",
+      "help": "The publisher logos when the game starts.",
+      "choices": [
+        {
+          "label": "Skip them",
+          "set": {
+            "skip_logos": "true"
+          }
+        },
+        {
+          "label": "Play them",
+          "set": {
+            "skip_logos": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "skip_logos": "true"
+      }
+    },
+    {
+      "id": "skip_story_intro",
+      "label": "Story intro after New Game",
+      "group": "Movies",
+      "help": "The opening movie of a new game, about four and a half minutes.",
+      "choices": [
+        {
+          "label": "Play it",
+          "set": {
+            "skip_story_intro": "false"
+          }
+        },
+        {
+          "label": "Skip it",
+          "set": {
+            "skip_story_intro": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "skip_story_intro": "false"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "The Xbox save data the game wrote.",
+      "open": "saves"
+    },
+    {
+      "id": "logs",
+      "label": "Open Logs Folder",
+      "help": "The game's log and, after a failed setup, compile.log.",
+      "open": "logs"
+    }
+  ]
+}
