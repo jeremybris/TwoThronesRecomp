@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..a278d2b 100644
+index 9c1f9e5..26877b9 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -36,6 +36,11 @@ struct Settings {
@@ -14,10 +14,297 @@ index 9c1f9e5..a278d2b 100644
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
+@@ -55,6 +60,18 @@ float RenderScale(uint32_t guest_height);
+ bool Widescreen();
+ 
+ std::filesystem::path ExeDir();
++// POP3 port patch, for launchers: all of these are off unless asked for.
++// --name=value or --name value on the command line; empty when not given
++std::wstring Argument(const wchar_t* name);
++bool HasArgument(const wchar_t* name);
++// where everything the game writes goes (settings, saves, logs, the built game code): --data, else the
++// RECOMPLAUNCHER_DATA environment variable, else the executable's folder as before
++std::filesystem::path DataDir();
++// --prepare: build the game code without a window, printing "progress 0.4 Text" lines, then exit
++bool PrepareOnly();
++// a line of UTF-8 on standard output, for the program that started a --prepare run
++void Say(const std::string& line);
++std::string Utf8(const std::wstring& text);
+ // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
+ // image (.iso), which it mounts as D:; false after telling the player what is missing
+ struct GameFiles {
+diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
+index a9ad5ad..a4a3536 100644
+--- a/runtime/app/game_code.cpp
++++ b/runtime/app/game_code.cpp
+@@ -124,12 +124,16 @@ std::vector<Image> Images() {
+     return images;
+ }
+ 
+-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
+-fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
++// POP3 port patch: with a data folder (app::DataDir) the build's work files, the DLL, its stamp and the log go there
++bool OwnData() { return DataDir() != ExeDir(); }
++fs::path WorkDir(const Image& image) {
++    return OwnData() ? DataDir() / "cache" / "build" / image.exe : CompilerDir() / "work" / image.exe;
++}
++fs::path CodeDll(const Image& image) { return DataDir() / (image.exe + L".dll"); }
+ // beside the DLL, so deleting the compiler folder keeps it
+-fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L"_built.txt"); }
++fs::path StampFile(const Image& image) { return DataDir() / (image.exe + L"_built.txt"); }
+ std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
+-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
++fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
+ 
+ // keeps the failed step for the message the player sees; false, to return
+ bool RecordFailure(const std::wstring& what) {
+@@ -420,6 +424,11 @@ bool Link(const Target& target, Processes& run) {
+ 
+ bool Build(std::vector<Target>& targets) {
+     Processes run;
++    // POP3 port patch: the stamp goes before anything is written, so a build cut short never looks finished
++    for (const Target& target : targets) {
++        std::error_code ec;
++        fs::remove(StampFile(*target.image), ec);
++    }
+     if (!Translate(targets, run)) return false;
+     std::vector<Job> jobs;
+     for (const Target& target : targets) AddJobs(*target.image, jobs);
+@@ -749,6 +758,48 @@ bool BuildWithWindow(std::vector<Target>& targets) {
+     return ok && g_start;
+ }
+ 
++// POP3 port patch: --prepare. The build without a window, for a launcher's setup step: "progress <0..1> <text>"
++// lines on standard output while it works, the reason last when it fails.
++bool BuildHeadless(std::vector<Target>& targets) {
++    if (std::wstring blocker = Blocker(targets); !blocker.empty()) {
++        Say(Utf8(blocker));
++        return false;
++    }
++    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
++    std::atomic<bool> done{false};
++    bool ok = false;
++    std::thread worker([&] {
++        ok = Build(targets);
++        done = true;
++    });
++    std::string last;
++    int64_t said = 0;
++    while (!done) {
++        float at = g_progress.stage == Stage::Translating ? 0.02f
++                   : g_progress.stage == Stage::Compiling ? 0.05f + 0.9f * Fraction()
++                                                           : 0.97f;
++        char number[16];
++        snprintf(number, sizeof(number), "%.3f", at);
++        std::string line = std::string("progress ") + number + " " + Utf8(StageText());
++        // a line for every change, and one a minute so a long file is not taken for a stuck step
++        if (line != last || NowMs() - said > 60000) {
++            Say(line);
++            last = line;
++            said = NowMs();
++        }
++        Sleep(500);
++    }
++    worker.join();
++    SetThreadExecutionState(ES_CONTINUOUS);
++    if (ok) {
++        Say("progress 1 The game is ready");
++        return true;
++    }
++    if (std::wstring tail = CompileLogTail(); !tail.empty()) Say(Utf8(tail));
++    Say("Preparing the game failed. " + Utf8(g_failure) + " The full details are in logs\\compile.log.");
++    return false;
++}
++
+ }  // namespace
+ 
+ bool PrepareGameCode(const GameFiles& game) {
+@@ -759,10 +810,11 @@ bool PrepareGameCode(const GameFiles& game) {
+     std::vector<Image> images = Images();
+     std::vector<Target> stale = StaleTargets(game, images);
+     for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
+-    bool built = stale.empty() || BuildWithWindow(stale);
++    bool built = stale.empty() || (PrepareOnly() ? BuildHeadless(stale) : BuildWithWindow(stale));
+     ReleaseMutex(lock);
+     CloseHandle(lock);
+-    if (!built) return false;
++    if (PrepareOnly() && stale.empty()) Say("progress 1 Already built");
++    if (!built || PrepareOnly()) return built;
+     for (const Image& image : images)
+         if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
+     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
+diff --git a/runtime/app/game_files.cpp b/runtime/app/game_files.cpp
+index a7ddee4..206194b 100644
+--- a/runtime/app/game_files.cpp
++++ b/runtime/app/game_files.cpp
+@@ -70,11 +70,29 @@ std::string Sha1(const std::vector<uint8_t>& data) {
+     return hex;
+ }
+ 
++namespace {
++
++// POP3 port patch: a --prepare run has no window, so what is wrong with the copy is printed for the launcher
++bool WrongCopy(const std::string& reason) {
++    Say("wrong-input game " + reason);
++    return false;
++}
++
++}  // namespace
++
+ bool FindGame(GameFiles& game) {
+     fs::path assets = FindAssets();
+     std::vector<fs::path> isos;
+     std::error_code ec;
+-    if (!assets.empty())
++    // POP3 port patch: --game names the copy, a disc image (.iso) or the folder with the xbe, instead of assets
++    fs::path given = Argument(L"game");
++    if (!given.empty() && fs::is_regular_file(given, ec)) {
++        isos.push_back(given);
++        assets = given.parent_path();  // D: is the image alone, no loose file is read
++    } else if (!given.empty()) {
++        assets = given;
++    }
++    if (given.empty() && !assets.empty())
+         for (auto& e : fs::directory_iterator(assets, ec)) {
+             std::wstring ext = e.path().extension().wstring();
+             std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
+@@ -120,9 +138,11 @@ bool FindGame(GameFiles& game) {
+     }
+ 
+     if (other_name.empty()) {
++        if (PrepareOnly()) return WrongCopy(std::string("No ") + IMAGE_XBE + " in it. Choose the game's disc image (.iso) or its extracted folder.");
+         MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
+         return false;
+     }
++    if (PrepareOnly()) return WrongCopy("This is a different release of the game than this build was made for.");
+     std::wstring text = other_name.filename().wstring() +
+                         L" is a different release of the game than this build was made from, and will most likely "
+                         L"crash.\n\nStart it anyway?";
+diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
+index cdd9cdb..a082cf5 100644
+--- a/runtime/app/main.cpp
++++ b/runtime/app/main.cpp
+@@ -7,6 +7,7 @@
+ #endif
+ #include <windows.h>
+ #include <dbghelp.h>
++#include <shellapi.h>
+ #include <timeapi.h>
+ 
+ #include <algorithm>
+@@ -49,7 +50,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+         }
+         kernel::LogGuestStack(*t->ctx, 256);
+     }
+-    auto dir = ExeDir() / "CrashDumps";
++    auto dir = DataDir() / "CrashDumps";
+     CreateDirectoryW(dir.c_str(), nullptr);
+     SYSTEMTIME t;
+     GetLocalTime(&t);
+@@ -179,6 +180,64 @@ std::filesystem::path ExeDir() {
+     return std::filesystem::path(p).parent_path();
+ }
+ 
++// POP3 port patch: launcher options
++std::wstring Argument(const wchar_t* name) {
++    int n = 0;
++    wchar_t** v = CommandLineToArgvW(GetCommandLineW(), &n);
++    std::wstring key = std::wstring(L"--") + name, value;
++    for (int i = 1; v && i < n; i++) {
++        std::wstring a = v[i];
++        if (a == key && i + 1 < n) value = v[i + 1];
++        else if (a.rfind(key + L"=", 0) == 0) value = a.substr(key.size() + 1);
++        else continue;
++        break;
++    }
++    if (v) LocalFree(v);
++    return value;
++}
++
++bool HasArgument(const wchar_t* name) {
++    int n = 0;
++    wchar_t** v = CommandLineToArgvW(GetCommandLineW(), &n);
++    bool found = false;
++    for (int i = 1; v && i < n; i++) found |= std::wstring(L"--") + name == v[i];
++    if (v) LocalFree(v);
++    return found;
++}
++
++std::filesystem::path DataDir() {
++    static const std::filesystem::path dir = [] {
++        std::wstring data = Argument(L"data");
++        if (data.empty())
++            if (const wchar_t* env = _wgetenv(L"RECOMPLAUNCHER_DATA")) data = env;
++        if (data.empty()) return ExeDir();
++        std::error_code ec;
++        std::filesystem::create_directories(data, ec);
++        return std::filesystem::path(data);
++    }();
++    return dir;
++}
++
++bool PrepareOnly() {
++    static const bool prepare = HasArgument(L"prepare");
++    return prepare;
++}
++
++std::string Utf8(const std::wstring& text) {
++    int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
++    std::string out(size_t(length), '\0');
++    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), length, nullptr, nullptr);
++    return out;
++}
++
++void Say(const std::string& line) {
++    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    if (!out || out == INVALID_HANDLE_VALUE) return;
++    std::string text = line + "\n";
++    DWORD written = 0;
++    WriteFile(out, text.data(), DWORD(text.size()), &written, nullptr);
++}
++
+ int Instance() {
+     static const int n = [] {
+         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
+@@ -261,7 +320,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+     std::string log = app::kGame.log;
+     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
+-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
++    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
+     app::Load();
+     if (app::kGame.init) app::kGame.init();
+     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
+@@ -270,6 +329,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     app::GameFiles game;
+     if (!app::FindGame(game)) return 1;
+     if (!app::PrepareGameCode(game)) return 1;
++    if (app::PrepareOnly()) return logx::Flush(), 0;  // POP3 port patch: --prepare ends once the code is built
+ 
+     bool splash = app::OpenSplash(), handover = app::StartHandover();
+ 
+@@ -304,7 +364,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
+     if (app::Instance())
+         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
+-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
++    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
+         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
+                     MB_ICONERROR);
+         return 1;
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..994187f 100644
+index fef8136..4d61977 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
+@@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
+     return fallback;
+ }
+ 
+-std::filesystem::path File() { return ExeDir() / kGame.settings; }
++std::filesystem::path File() { return DataDir() / kGame.settings; }
+ 
+ }  // namespace
+ 
 @@ -74,6 +74,10 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
@@ -89,7 +376,7 @@ index f09a483..a428659 100644
 +
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..6a98560 100644
+index 88d8079..48925b7 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -72,6 +72,12 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
@@ -122,6 +409,15 @@ index 88d8079..6a98560 100644
      for (int r = 0; r < kVsConstants; r++) {
          const auto& v = s.vsc[r];
          if (v[0] || v[1] || v[2] || v[3]) {
+@@ -765,7 +781,7 @@ void StartCapture(CaptureLog& cap) {
+     char stamp[32];
+     snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
+     std::error_code ec;
+-    cap.dir = std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
++    cap.dir = std::filesystem::weakly_canonical(app::DataDir() / diag::CaptureDir() / stamp, ec);
+     std::filesystem::create_directories(cap.dir, ec);
+     cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
+     cap.i = cap.rt = 0;
 @@ -780,6 +796,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
              cap.i++, s.rt.data, d.ds, d.prim, d.count, s.vs_handle, s.ps ? s.ps->handle : 0, k.blend, k.src, k.dst,
              k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2],
@@ -481,6 +777,19 @@ index cb41514..aaef0a1 100644
      // stream layout parsed from the declaration: register -> stream, offset, type
      struct Input {
          int stream = -1;
+diff --git a/runtime/gpu/texturedumper.cpp b/runtime/gpu/texturedumper.cpp
+index a5310aa..fb5e438 100644
+--- a/runtime/gpu/texturedumper.cpp
++++ b/runtime/gpu/texturedumper.cpp
+@@ -494,7 +494,7 @@ bool LatchSettings() {
+     Latched now{s.custom_textures, s.dump_textures, s.texture_dump_format};
+     if (now == g.set) return false;
+     g.set = now;
+-    fs::path root = app::ExeDir() / "textures";
++    fs::path root = app::DataDir() / "textures";
+     g.pack_dir = root / "replacement";
+     if (now.dumping) {
+         g.dump_dir = root / "dumps";
 diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
 index 0b95c4b..ca5e6fc 100644
 --- a/runtime/gpu/vertex.cpp

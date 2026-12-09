@@ -6,6 +6,31 @@ An unofficial native PC port of the original Xbox version of Prince of Persia: T
 
 No game files or generated code belong in this project. You supply your own disc image.
 
+## How to play
+
+You need your own copy of the original Xbox game (USA, Europe release): its disc image (`.iso`), or the
+files extracted from it with `default.xbe` at the top.
+
+- **With RecompLauncher:** install the release, pick your copy when asked, and press Play. The launcher
+  runs the one-time setup (the game's code is built on your PC from your copy, about a minute on a fast
+  PC) and shows the port's settings on the game's page.
+- **Without it:** unzip the release, put your copy in its `assets` folder, and start `TwoThrones.exe`.
+  The first start does the same setup behind a progress window.
+
+### Launcher options
+
+All off unless given; without them the game behaves as before.
+
+| Option | What it does |
+|---|---|
+| `--game=<path>` | The copy to play: a disc image (`.iso`) or the folder with `default.xbe`, instead of `assets`. |
+| `--data=<path>` | Where everything the game writes goes: settings, saves (`hdd`), logs, crash dumps, the built game code. The `RECOMPLAUNCHER_DATA` environment variable does the same. Without either it is the executable's folder. |
+| `--prepare` | Builds the game code without a window, printing `progress 0.4 Text` lines, then exits (0 when it worked). A wrong copy prints `wrong-input game <reason>`. |
+
+[`recomplauncher.json`](recomplauncher.json) tells RecompLauncher how to use these. `release.bat <version>`
+puts it at the top of the release zip (`TwoThrones-v<version>-Windows-x64.zip`). The port has no updater
+of its own.
+
 ## Layout
 
 | Path | What it is |
