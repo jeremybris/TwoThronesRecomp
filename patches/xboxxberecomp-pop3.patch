@@ -1005,7 +1005,7 @@ index c813135..26dae41 100644
  
  // what the renderer lends an extension, on the render thread
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..3ddd3cd 100644
+index 2bd0667..d173ae3 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
 @@ -1,4 +1,4 @@
@@ -1036,7 +1036,64 @@ index 2bd0667..3ddd3cd 100644
      return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
  }
  )";
-@@ -906,8 +909,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
+@@ -730,18 +733,28 @@ PosLanes WrittenPosLanes(const Tok& k) {
+ }
+ 
+ // clip z and w each from one dp4 or dph, z later only taken into the viewport: their w - z can be one dot
+-bool SeparableClipDepth(const std::vector<uint32_t>& prog) {
++// POP3 port patch: the title's own programs take the viewport from c-94 (scale) and c-95 (offset) instead of the
++// library's c-38 and c-37: alt is set when z went through those, and the epilogue then reads them
++constexpr uint32_t kTitleViewportScaleConstant = 2;
++constexpr uint32_t kTitleViewportOffsetConstant = 1;
++
++bool SeparableClipDepth(const std::vector<uint32_t>& prog, bool& alt) {
+     int z = 0, w = 0;
++    bool lib = false;
++    alt = false;
+     for (size_t n = 0; n + 4 <= prog.size(); n += 4) {
+         Tok k{&prog[n]};
+         PosLanes p = WrittenPosLanes(k);
+         bool viewport = ReadsConstant(k, kViewportScaleConstant) || ReadsConstant(k, kViewportOffsetConstant);
++        bool title = ReadsConstant(k, kTitleViewportScaleConstant) || ReadsConstant(k, kTitleViewportOffsetConstant);
+         if ((p.dot & (kLaneZ | kLaneW)) == (kLaneZ | kLaneW) || (p.other & kLaneW)) return false;
+-        if ((p.other & kLaneZ) && !viewport) return false;
++        if ((p.other & kLaneZ) && !viewport && !title) return false;
++        if (p.other & kLaneZ) (viewport ? lib : alt) = true;
+         z += (p.dot & kLaneZ) != 0;
+         w += (p.dot & kLaneW) != 0;
+         if (k.f(3, 0, 1)) break;
+     }
++    if (lib && alt) return false;
+     return z == 1 && w == 1;
+ }
+ 
+@@ -759,7 +772,8 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
+     s += kVsHelpers;
+     s += VsInputs(regs, decode);
+     s += kVsPrologue;
+-    bool separable = SeparableClipDepth(prog);
++    bool alt = false;
++    bool separable = SeparableClipDepth(prog, alt);
+     for (size_t n = 0; n + 4 <= prog.size(); n += 4) {
+         Tok k{&prog[n]};
+         uint32_t mac = k.f(1, 21, 4), ilu = k.f(1, 25, 3);
+@@ -794,7 +808,14 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
+         }
+         if (k.f(3, 0, 1)) break;  // last instruction
+     }
+-    s += kVsEpilogue;
++    std::string end = kVsEpilogue;
++    if (separable && alt) {  // POP3 port patch
++        for (const auto& [from, to] : {std::pair{"c[58].z", "c[2].z"}, std::pair{"c[59].z", "c[1].z"}}) {
++            size_t at = end.find(from);
++            if (at != std::string::npos) end.replace(at, std::strlen(from), to);
++        }
++    }
++    s += end;
+     return s;
+ }
+ 
+@@ -906,8 +927,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
          else s += F("        oT%d = float4(tc.xy, %s, 1);\n", t, count >= 3 ? "tc.z" : "0");
          s += "    }\n";
      }
@@ -1055,7 +1112,7 @@ index 2bd0667..3ddd3cd 100644
      s += R"(
      VOut o;
      // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
-@@ -994,7 +1006,7 @@ std::string PixelHlsl(const PixelKey& k) {
+@@ -994,7 +1024,7 @@ std::string PixelHlsl(const PixelKey& k) {
              std::string cube;
              if (t.shadow)
                  body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +

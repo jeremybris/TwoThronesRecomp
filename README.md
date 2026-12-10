@@ -118,6 +118,11 @@ way the console did on its way to a television. It is off by default, which show
 it; before this setting existed the ramp was always applied. The setting comes from the Sands of Time port
 (jeremybris/PrinceOfPersia-SoT-Recompiled), where the game sets the same ramp.
 
+Depth precision: the game's vertex programs take the viewport's scale and offset from their own constants
+(c-94 and c-95), not the library's (c-38 and c-37). The runtime's exact depth path only knew the library's, so
+depth was computed by subtracting two nearly equal numbers and surfaces lying almost on each other flickered
+(a window of the tower on the title screen). The patch makes the exact path accept the game's constants.
+
 Known problems and things not yet tested:
 - The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the
   frame rate limit only takes effect below 30.
