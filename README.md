@@ -91,6 +91,7 @@ it is open. Settings are kept in `settings.toml` beside the exe.
 | Display mode (fullscreen, borderless, windowed), resolution | at once |
 | Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
 | Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display | at once |
+| Bloom: Off, Original, High, Very High | at once |
 | HDR output, paper white (80 to 500 nits), peak brightness (400 to 4000 nits) | at once |
 | Skip startup logos, skip story intro | next start |
 
@@ -100,6 +101,12 @@ Xbox game has no quit of its own.
 The prompt is drawn by the port, not by the game: the Options list itself (Sounds, Display, Camera,
 Controls, Credits) comes from the game's menu data files (`assets/MENU/*.mgb`). The port knows the Options
 page is up from the game's stack of open menu pages (see `OptionsPageUp` in `src/common/menu.cpp`).
+
+Bloom is the game's own effect: it copies the parts of the picture marked to glow (fires, mostly) into a
+work surface, shrinks and blurs them there and adds the result back. The setting picks the resolution of those
+passes: Original is the console's (the work surface is 640x480), High twice that, Very High four times. Off
+leaves out the draw that adds the result. The same setting sizes the game's soft focus passes, which Off does
+not remove.
 
 Known problems and things not yet tested:
 - The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the

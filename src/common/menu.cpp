@@ -203,6 +203,10 @@ void DrawMenu() {
         const uint32_t aniso_values[] = {0, 2, 4, 8, 16};
         const char* aniso_names[] = {"As the game asks", "2x", "4x", "8x", "16x"};
         changed |= ValueCombo("Anisotropic filtering", s.aniso, aniso_values, aniso_names, 5);
+        // the game's own bloom: its passes drawn at the console's 640x480, or at 2 or 4 times that
+        const uint32_t bloom_values[] = {0, 1, 2, 3};
+        const char* bloom_names[] = {"Off", "Original", "High", "Very High"};
+        changed |= ValueCombo("Bloom", s.bloom, bloom_values, bloom_names, 4);
         changed |= ImGui::Checkbox("VSync", &s.vsync);
         const uint32_t fps_values[] = {30, 60, app::kFpsCapRefresh, 0};
         const char* fps_names[] = {"30", "60", "Monitor refresh rate", "Unlimited"};

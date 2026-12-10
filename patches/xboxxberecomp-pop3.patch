@@ -1,8 +1,8 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..dbbc13d 100644
+index 9c1f9e5..e005483 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
-@@ -36,6 +36,11 @@ struct Settings {
+@@ -36,6 +36,13 @@ struct Settings {
      bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
      uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
      uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
@@ -11,10 +11,12 @@ index 9c1f9e5..dbbc13d 100644
 +    bool hdr = false;
 +    uint32_t hdr_paper_white = 200;  // nits
 +    uint32_t hdr_peak = 1000;        // nits
++    // POP3 port patch: the title's bloom. 0 off, 1 at the console's resolution, 2 at twice that, 3 at four times
++    uint32_t bloom = 3;
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
-@@ -55,6 +60,18 @@ float RenderScale(uint32_t guest_height);
+@@ -55,6 +62,18 @@ float RenderScale(uint32_t guest_height);
  bool Widescreen();
  
  std::filesystem::path ExeDir();
@@ -33,7 +35,7 @@ index 9c1f9e5..dbbc13d 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -115,5 +132,9 @@ extern const GameInfo kGame;
+@@ -115,5 +134,9 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -351,7 +353,7 @@ index cdd9cdb..e65379d 100644
                      MB_ICONERROR);
          return 1;
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..4d61977 100644
+index fef8136..72730ce 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
 @@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
@@ -363,29 +365,31 @@ index fef8136..4d61977 100644
  
  }  // namespace
  
-@@ -74,6 +74,10 @@ void Load() {
+@@ -74,6 +74,11 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
      s.join_ip = t["join_ip"].value_or(s.join_ip);
 +    s.hdr = t["hdr"].value_or(s.hdr);
 +    s.hdr_paper_white = std::clamp(t["hdr_paper_white"].value_or(s.hdr_paper_white), 80u, 500u);
 +    s.hdr_peak = std::clamp(t["hdr_peak"].value_or(s.hdr_peak), 400u, 4000u);
++    s.bloom = std::min(t["bloom"].value_or(s.bloom), 3u);
 +    s.widescreen = std::min(t["widescreen"].value_or(s.widescreen), 2u);
      s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
      for (const Option& o : kGame.options) {
          if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
-@@ -99,6 +103,10 @@ toml::table Table() {
+@@ -99,6 +104,11 @@ toml::table Table() {
                    {"dump_textures", s.dump_textures},
                    {"texture_dump_format", int64_t(s.texture_dump_format)},
                    {"join_ip", s.join_ip},
 +                  {"hdr", s.hdr},
 +                  {"hdr_paper_white", int64_t(s.hdr_paper_white)},
 +                  {"hdr_peak", int64_t(s.hdr_peak)},
++                  {"bloom", int64_t(s.bloom)},
 +                  {"widescreen", int64_t(s.widescreen)},
                    {"audio_output", int64_t(s.audio_output)}};
      for (const Option& o : kGame.options) {
          if (o.flag) t.insert(o.key, *o.flag);
-@@ -170,6 +178,9 @@ Mode CachedOutput() {
+@@ -170,6 +180,9 @@ Mode CachedOutput() {
  
  // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
  bool Widescreen() {
@@ -511,7 +515,7 @@ index 0186e49..77ed9d2 100644
  
  // a smaller depth surface's console size, above the address bits
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..479b813 100644
+index 7945608..35f68e7 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -55,6 +55,40 @@ constexpr uint64_t kUploadReserve = 8ull << 20;
@@ -575,7 +579,7 @@ index 7945608..479b813 100644
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
      void BlitFrame(Target& t);
-@@ -489,6 +529,15 @@ private:
+@@ -489,8 +529,24 @@ private:
      uint32_t guest_w_ = 640;
      uint32_t guest_h_ = 480;
      uint32_t bb_w_ = 0;
@@ -590,8 +594,17 @@ index 7945608..479b813 100644
 +    uint32_t hdr_w_ = 0, hdr_h_ = 0;
      uint32_t bb_h_ = 0;
      float scale_ = 1.0f;
++    // POP3 port patch: the bloom setting. The title's bloom and soft focus passes draw without a depth buffer into
++    // small surfaces, or into a part of a full sized one; a target first drawn that way (post_next_) is made at the
++    // setting's scale instead of the render scale. A surface that was presented is never one of them.
++    uint32_t bloom_ = 3;
++    bool post_next_ = false;
++    std::unordered_set<uint32_t> shown_;
++    float BloomScale() const { return bloom_ == 1 ? 1.0f : bloom_ == 2 ? 2.0f : 4.0f; }
      // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
-@@ -637,7 +686,7 @@ void D3D12Backend::CreateBackBufferViews() {
+     struct Late {
+         ComPtr<ID3D12Resource> rb[kFrames];
+@@ -637,7 +693,7 @@ void D3D12Backend::CreateBackBufferViews() {
  void D3D12Backend::CreateHeaps() {
      srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
      smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
@@ -600,18 +613,48 @@ index 7945608..479b813 100644
      dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
      CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
      for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
-@@ -926,7 +975,9 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
+@@ -696,6 +752,7 @@ void D3D12Backend::CreateGammaLut() {
+ 
+ void D3D12Backend::LoadSettings() {
+     scale_ = app::RenderScale(guest_h_);
++    bloom_ = app::Get().bloom;  // POP3 port patch
+     texturedumper::Update();
+     ext_ = g_extension.get();
+     if (ext_) {
+@@ -819,6 +876,14 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+ bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
+     float sc = scale_;
+     if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
++    // POP3 port patch: the bloom passes' targets at the bloom setting's scale
++    t.post = post_next_ && !t.depth && !shown_.count(mem::VirtualFromPhysical(s.data));
++    if (t.post) sc = BloomScale();
++    if (t.post) {
++        static std::unordered_set<uint64_t> said;
++        if (said.insert(uint64_t(t.gw) << 40 | uint64_t(t.gh) << 20 | bloom_).second)
++            LOGI("d3d12: bloom target %ux%u at scale %.1f", t.gw, t.gh, sc);
++    }
+     t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
+     t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
+     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+@@ -926,7 +991,16 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
  }
  
  bool D3D12Backend::BindTargets(const State& s) {
 -    Target* rt = EnsureTarget(s.rt, false);
 +    // POP3 port patch: a colour surface without memory is no target, the draw is depth only (the title's shadow map
 +    // pass sets such a surface of another size, which dropped the depth buffer below)
++    // POP3 port patch: see post_next_
++    if (s.rt.data && !s.rs[kRsZEnable] && !s.rs[kRsStencilEnable]) {
++        uint32_t gw, gh;
++        SurfaceSize(s.rt, gw, gh);
++        post_next_ = gw < guest_w_ || gh < guest_h_ || s.viewport.w < gw || s.viewport.h < gh;
++    }
 +    Target* rt = s.rt.data ? EnsureTarget(s.rt, false) : nullptr;
++    post_next_ = false;
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
      if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
      if (!rt && !ds) return false;
-@@ -1139,6 +1190,11 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1139,6 +1213,11 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
      ComPtr<ID3DBlob> code;
      ComPtr<ID3DBlob> err;
      PerfScope perf_compile{g_perf.compile};
@@ -623,7 +666,7 @@ index 7945608..479b813 100644
      g_perf.shaders++;
      HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
                              D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
-@@ -1149,9 +1205,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1149,9 +1228,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -679,7 +722,7 @@ index 7945608..479b813 100644
  // a full screen pass's pipeline: solid, no culling, one target, writing all channels; callers set the blend
  D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps,
                                                                          DXGI_FORMAT rtv) const {
-@@ -1358,6 +1460,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+@@ -1358,6 +1483,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
      if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d, k.sprite);
      ComPtr<ID3D12PipelineState> pso;
      g_perf.psos++;
@@ -687,7 +730,7 @@ index 7945608..479b813 100644
      if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
      psos_[h] = pso;
      return pso.Get();
-@@ -1595,6 +1698,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +1721,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -695,7 +738,7 @@ index 7945608..479b813 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1611,7 +1715,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1611,7 +1738,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
      if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
@@ -738,7 +781,7 @@ index 7945608..479b813 100644
      }
      return BindGuestTexture(s, stage, d, fi, stages);
  }
-@@ -1783,7 +1921,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -1783,7 +1944,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
          bool tg = targets_.count(SizedTargetKey(d.data, Format(d.format).depth, d.width, d.height));
          fprintf(cap_.file, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height,
                  tg ? " target" : "", res ? "" : " unbound");
@@ -747,7 +790,19 @@ index 7945608..479b813 100644
              cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
          }
      }
-@@ -2241,13 +2379,27 @@ void D3D12Backend::ResizeSwap() {
+@@ -2004,6 +2165,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     PsoKey k;
+     BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+     k.sprite = sh.sprite;
++    // POP3 port patch: bloom off. The title adds its bloom to the frame in one draw: four blurred parts of one
++    // surface, added to what is there
++    if (!bloom_ && k.blend && k.src == 1 && k.dst == 1 && stages.sub[0][0] > 0 && stages.sub[1][0] > 0 &&
++        stages.sub[2][0] > 0 && stages.sub[3][0] > 0)
++        return;
+     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
+     if (!pso) return;
+     if (ext_) binds_ = {};  // the extension may set anything
+@@ -2241,13 +2407,27 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -777,7 +832,7 @@ index 7945608..479b813 100644
      CreateBackBufferViews();
      bb_w_ = w;
      bb_h_ = h;
-@@ -2256,6 +2408,13 @@ void D3D12Backend::ResizeSwap() {
+@@ -2256,6 +2436,13 @@ void D3D12Backend::ResizeSwap() {
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
@@ -791,7 +846,7 @@ index 7945608..479b813 100644
      for (auto& t : cap_tex_) {
          char name[32];
          snprintf(name, sizeof(name), "tex_%08X", t.data);
-@@ -2320,7 +2479,101 @@ void D3D12Backend::RenderUi() {
+@@ -2320,7 +2507,101 @@ void D3D12Backend::RenderUi() {
      ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cl_.Get());
  }
  
@@ -893,6 +948,41 @@ index 7945608..479b813 100644
      D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
+@@ -2384,6 +2665,11 @@ void D3D12Backend::Present(const Surface& front) {
+     }
+     ResizeSwap();
+     Target* t = EnsureTarget(front, false);
++    // POP3 port patch: a presented surface is no bloom target; one taken for it is made again at the render scale
++    if (shown_.insert(mem::VirtualFromPhysical(front.data)).second && t && t->post) {
++        if (auto it = targets_.find(FindTargetSlot(front, false, 0).key); it != targets_.end()) ReleaseTarget(it);
++        t = EnsureTarget(front, false);
++    }
+     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
+     if (t) Resolve(*t);
+     if (ramp_dirty_) UploadGammaRamp();
+@@ -2419,6 +2705,10 @@ void D3D12Backend::ApplySettings() {
+     if (texturedumper::Update()) ReleasePackTextures();
+     float want = app::RenderScale(guest_h_);
+     bool remake = ext_ && ext_->Settings();
++    // POP3 port patch: another bloom resolution makes the targets again
++    uint32_t bloom = app::Get().bloom;
++    if (bloom && bloom_ && bloom != bloom_) remake = true;
++    bloom_ = bloom;
+     if (std::fabs(want - scale_) > 1e-4f || remake) {
+         Flush();
+         for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
+diff --git a/runtime/gpu/ext.h b/runtime/gpu/ext.h
+index c813135..26dae41 100644
+--- a/runtime/gpu/ext.h
++++ b/runtime/gpu/ext.h
+@@ -28,6 +28,7 @@ struct Target : TargetBase {
+     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+     Microsoft::WRL::ComPtr<ID3D12Resource> fb;  // copy read by draws that sample the target they render to
+     D3D12_RESOURCE_STATES fb_state = D3D12_RESOURCE_STATE_COPY_DEST;
++    bool post = false;  // POP3 port patch: made for the title's bloom passes, at the bloom setting's scale
+ };
+ 
+ // what the renderer lends an extension, on the render thread
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
 index 2bd0667..3ddd3cd 100644
 --- a/runtime/gpu/shaders.cpp

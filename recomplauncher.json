@@ -294,10 +294,45 @@
       }
     },
     {
+      "id": "bloom",
+      "label": "Bloom",
+      "group": "Graphics",
+      "help": "The game's own glow around bright areas. Original draws it at the Xbox's resolution, High at twice that and Very High at four times.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "bloom": "0"
+          }
+        },
+        {
+          "label": "Original",
+          "set": {
+            "bloom": "1"
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "bloom": "2"
+          }
+        },
+        {
+          "label": "Very High",
+          "set": {
+            "bloom": "3"
+          }
+        }
+      ],
+      "defaults": {
+        "bloom": "3"
+      }
+    },
+    {
       "id": "fps",
       "label": "Frame rate limit",
       "group": "Graphics",
-      "help": "60 is what the port was tested at. The Xbox game ran at 30.",
+      "help": "The game runs at 30, the rate its speed is tied to. A limit above 30 changes nothing.",
       "choices": [
         {
           "label": "60",
