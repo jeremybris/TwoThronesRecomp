@@ -92,6 +92,7 @@ it is open. Settings are kept in `settings.toml` beside the exe.
 | Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
 | Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display | at once |
 | Bloom: Off, Original, High, Very High | at once |
+| Soft focus | at once |
 | Console contrast | at once |
 | HDR output, paper white (80 to 500 nits), peak brightness (400 to 4000 nits) | at once |
 | Skip startup logos, skip story intro | next start |
@@ -106,8 +107,11 @@ page is up from the game's stack of open menu pages (see `OptionsPageUp` in `src
 Bloom is the game's own effect: it copies the parts of the picture marked to glow (fires, mostly) into a
 work surface, shrinks and blurs them there and adds the result back. The setting picks the resolution of those
 passes: Original is the console's (the work surface is 640x480), High twice that, Very High four times. Off
-leaves out the draw that adds the result. The same setting sizes the game's soft focus passes, which Off does
-not remove.
+leaves out the draw that adds the result. The same setting sizes the game's soft focus passes.
+
+Soft focus is a second effect of the game's: a small blurred copy of the picture blended over it by alpha, for
+a hazy look. Turning it off leaves out that draw and the picture stays sharp. It is on by default. The setting
+comes from the Sands of Time port, like Console contrast below.
 
 Console contrast shows the game's gamma ramp, which darkens the shadows (level 16 becomes 7, 64 becomes 58) the
 way the console did on its way to a television. It is off by default, which shows the picture as the game drew

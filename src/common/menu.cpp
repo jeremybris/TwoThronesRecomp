@@ -207,6 +207,8 @@ void DrawMenu() {
         const uint32_t bloom_values[] = {0, 1, 2, 3};
         const char* bloom_names[] = {"Off", "Original", "High", "Very High"};
         changed |= ValueCombo("Bloom", s.bloom, bloom_values, bloom_names, 4);
+        // the game lays a blurred copy of the picture over itself; off leaves that draw out
+        changed |= ImGui::Checkbox("Soft focus", &s.soft_focus);
         // the game's gamma ramp: the console darkened the shadows on the way to the television
         changed |= ImGui::Checkbox("Console contrast", &s.console_contrast);
         ImGui::TextDisabled(s.console_contrast ? "As the console showed it: deep shadows that can hide dark things."
