@@ -1,8 +1,8 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..21b6923 100644
+index 9c1f9e5..affcb1e 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
-@@ -36,6 +36,17 @@ struct Settings {
+@@ -36,6 +36,18 @@ struct Settings {
      bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
      uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
      uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
@@ -17,10 +17,11 @@ index 9c1f9e5..21b6923 100644
 +    bool console_contrast = false;
 +    // POP3 port patch: the title's soft focus, a blurred copy of the picture blended over it
 +    bool soft_focus = true;
++    bool async_shaders = true;  // POP3 port patch: shaders new mid-play are made in the background, their draws left out till then
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
-@@ -55,6 +66,18 @@ float RenderScale(uint32_t guest_height);
+@@ -55,6 +67,18 @@ float RenderScale(uint32_t guest_height);
  bool Widescreen();
  
  std::filesystem::path ExeDir();
@@ -39,7 +40,7 @@ index 9c1f9e5..21b6923 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -115,5 +138,9 @@ extern const GameInfo kGame;
+@@ -115,5 +139,9 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -197,7 +198,7 @@ index a7ddee4..206194b 100644
                          L" is a different release of the game than this build was made from, and will most likely "
                          L"crash.\n\nStart it anyway?";
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..e65379d 100644
+index cdd9cdb..b1cbf7d 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -7,9 +7,11 @@
@@ -294,7 +295,7 @@ index cdd9cdb..e65379d 100644
  int Instance() {
      static const int n = [] {
          const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
-@@ -220,11 +281,35 @@ uint32_t RefreshRate() {
+@@ -220,11 +281,42 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -321,8 +322,15 @@ index cdd9cdb..e65379d 100644
 +        static uint32_t count = 0;
 +        static ULONGLONG since = GetTickCount64();
 +        count++;
++        // the longest gap between two frames of the second: one late frame is a stutter the average hides
++        static clock::time_point last = clock::now();
++        static double longest = 0;
++        clock::time_point at = clock::now();
++        longest = std::max(longest, std::chrono::duration<double, std::milli>(at - last).count());
++        last = at;
 +        if (ULONGLONG t = GetTickCount64(); t - since >= 1000) {
-+            LOGI("pace: %u swaps in the last second, cap %u", count, cap);
++            LOGI("pace: %u swaps in the last second, cap %u, longest frame %.1f ms", count, cap, longest);
++            longest = 0;
 +            count = 0;
 +            since = t;
 +        }
@@ -330,7 +338,7 @@ index cdd9cdb..e65379d 100644
      auto now = clock::now();
      if (!cap) {
          next = now;
-@@ -261,7 +346,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -261,7 +353,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -339,7 +347,7 @@ index cdd9cdb..e65379d 100644
      app::Load();
      if (app::kGame.init) app::kGame.init();
      if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-@@ -270,6 +355,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -270,6 +362,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      app::GameFiles game;
      if (!app::FindGame(game)) return 1;
      if (!app::PrepareGameCode(game)) return 1;
@@ -347,7 +355,7 @@ index cdd9cdb..e65379d 100644
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
  
-@@ -304,7 +390,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -304,7 +397,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
@@ -357,7 +365,7 @@ index cdd9cdb..e65379d 100644
                      MB_ICONERROR);
          return 1;
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..c4a7d2f 100644
+index fef8136..4096a1c 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
 @@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
@@ -369,7 +377,7 @@ index fef8136..c4a7d2f 100644
  
  }  // namespace
  
-@@ -74,6 +74,13 @@ void Load() {
+@@ -74,6 +74,14 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
      s.join_ip = t["join_ip"].value_or(s.join_ip);
@@ -378,12 +386,13 @@ index fef8136..c4a7d2f 100644
 +    s.hdr_peak = std::clamp(t["hdr_peak"].value_or(s.hdr_peak), 400u, 4000u);
 +    s.console_contrast = t["console_contrast"].value_or(s.console_contrast);
 +    s.soft_focus = t["soft_focus"].value_or(s.soft_focus);
++    s.async_shaders = t["async_shaders"].value_or(s.async_shaders);
 +    s.bloom = std::min(t["bloom"].value_or(s.bloom), 3u);
 +    s.widescreen = std::min(t["widescreen"].value_or(s.widescreen), 2u);
      s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
      for (const Option& o : kGame.options) {
          if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
-@@ -99,6 +106,13 @@ toml::table Table() {
+@@ -99,6 +107,14 @@ toml::table Table() {
                    {"dump_textures", s.dump_textures},
                    {"texture_dump_format", int64_t(s.texture_dump_format)},
                    {"join_ip", s.join_ip},
@@ -393,11 +402,12 @@ index fef8136..c4a7d2f 100644
 +                  {"bloom", int64_t(s.bloom)},
 +                  {"console_contrast", s.console_contrast},
 +                  {"soft_focus", s.soft_focus},
++                  {"async_shaders", s.async_shaders},
 +                  {"widescreen", int64_t(s.widescreen)},
                    {"audio_output", int64_t(s.audio_output)}};
      for (const Option& o : kGame.options) {
          if (o.flag) t.insert(o.key, *o.flag);
-@@ -170,6 +184,9 @@ Mode CachedOutput() {
+@@ -170,6 +186,9 @@ Mode CachedOutput() {
  
  // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
  bool Widescreen() {
@@ -523,10 +533,27 @@ index 0186e49..77ed9d2 100644
  
  // a smaller depth surface's console size, above the address bits
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..023fef2 100644
+index 7945608..bb13490 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
-@@ -55,6 +55,40 @@ constexpr uint64_t kUploadReserve = 8ull << 20;
+@@ -16,12 +16,16 @@
+ #include <array>
+ #include <chrono>
+ #include <cmath>
++#include <atomic>
++#include <condition_variable>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <deque>
+ #include <filesystem>
+ #include <mutex>
+ #include <optional>
++#include <thread>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -55,6 +59,40 @@ constexpr uint64_t kUploadReserve = 8ull << 20;
  constexpr uint32_t kSrvCount = 3 * 32768;
  constexpr uint32_t kSamplerCount = 2048;
  constexpr uint32_t kRtvCount = 1024;
@@ -567,16 +594,29 @@ index 7945608..023fef2 100644
  constexpr uint32_t kDsvCount = 256;
  constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
  constexpr uint32_t kNoQuery = ~0u;
-@@ -325,6 +359,8 @@ private:
+@@ -302,6 +340,8 @@ private:
+     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
+     void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
+     ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
++    void ListPipeline(const PsoKey& k, uint64_t h);  // POP3 port patch
++    void WarmPipelines();
+     void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
+     void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool sprite);
+     float TargetScale() const;  // host pixels per console pixel of the bound target
+@@ -324,7 +364,11 @@ private:
+     float SamplesPerPixel() const;
      void DeliverReports();
      // shaders by source hash: Compile returns the bytecode and sets hash
-     ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
+-    ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
++    // POP3 port patch: async, a shader not made yet is made in the background and null comes back until it is there
++    ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash,
++                      bool async = false);
 +    bool LoadCachedShader(uint64_t hash, ComPtr<ID3DBlob>& code);  // POP3 port patch
 +    void SaveCachedShader(uint64_t hash, ID3DBlob* code);
      // Blit's pipeline
      ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
      D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
-@@ -341,6 +377,10 @@ private:
+@@ -341,6 +385,10 @@ private:
      // Present, in call order, each callee right after its caller; DrawFrame runs the two after it
      void FinishCapture(const Surface& front);
      void ResizeSwap();
@@ -587,7 +627,68 @@ index 7945608..023fef2 100644
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
      void BlitFrame(Target& t);
-@@ -489,8 +529,25 @@ private:
+@@ -380,6 +428,17 @@ private:
+     uint64_t SizedTargetKey(uint32_t data, bool depth, uint32_t gw, uint32_t gh) const;
+     bool TargetStale(uint32_t data) const;
+     void ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it);
++    // POP3 port patch: a colour surface drawn to at two sizes in turn (the bloom passes shrink into the memory of
++    // the surface they read) would make and drop a texture at every switch: the one set aside is kept and taken
++    // back at its size.
++    struct SpareTarget {
++        uint64_t key;
++        Target t;
++    };
++    std::vector<SpareTarget> spare_targets_;
++    void SetTargetAside(std::unordered_map<uint64_t, Target>::iterator it, uint64_t key);
++    bool TakeSpareTarget(uint64_t key, Target& t);
++    void DropSpareTarget(size_t i);
+     bool CreateTargetResource(Target& t, const Surface& s);
+     bool CreateTargetView(Target& t);
+     // UploadTarget, then its step
+@@ -456,6 +515,42 @@ private:
+     std::unordered_map<uint64_t, ComPtr<ID3DBlob>> blobs_;
+     std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
+     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> psos_;
++    // POP3 port patch: shaders and pipelines off the draw thread. The keys of the pipelines made are kept in
++    // cache\pipelines.bin in the data folder: a later run makes those pipelines again while the title starts. One a
++    // 3D draw first needs mid-play is made on background threads and the draws that need it are left out until it
++    // is there (a few frames) instead of the frame waiting for it.
++    struct AsyncJob {
++        uint64_t hash = 0;
++        bool pso = false;
++        bool warm = false;
++        std::string src, entry, profile;  // a shader
++        PsoKey key{};                     // a pipeline
++        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
++        D3D12_INPUT_ELEMENT_DESC el[16]{};
++        ComPtr<ID3DBlob> vs, ps;
++    };
++    struct AsyncDone {
++        uint64_t hash = 0;
++        bool pso = false;
++        bool warm = false;
++        PsoKey key{};
++        ComPtr<ID3DBlob> code;
++        ComPtr<ID3D12PipelineState> state;
++    };
++    void QueueAsync(AsyncJob job);
++    void AsyncWorker();
++    void DrainAsync();  // the draw thread takes over what the workers finished
++    std::mutex async_mu_;
++    std::condition_variable async_cv_;
++    std::deque<AsyncJob> async_jobs_;
++    std::vector<AsyncDone> async_done_;
++    std::atomic<uint32_t> async_ready_{0};
++    bool async_stop_ = false;
++    std::vector<std::thread> async_pool_;
++    std::unordered_set<uint64_t> async_shaders_, async_psos_;  // being made (the draw thread's)
++    bool draw_async_ = false;                                  // the draw being set up may wait for its shaders
++    std::unordered_set<uint64_t> listed_;                      // pipeline keys already in pipelines.bin
++    FILE* pso_list_ = nullptr;
+     std::unordered_map<uint64_t, uint32_t> samplers_;
+     uint32_t smp_used_ = 0;
+     std::unordered_map<uint64_t, Target> targets_;
+@@ -489,8 +584,25 @@ private:
      uint32_t guest_w_ = 640;
      uint32_t guest_h_ = 480;
      uint32_t bb_w_ = 0;
@@ -613,7 +714,29 @@ index 7945608..023fef2 100644
      // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
      struct Late {
          ComPtr<ID3D12Resource> rb[kFrames];
-@@ -637,7 +694,7 @@ void D3D12Backend::CreateBackBufferViews() {
+@@ -548,6 +660,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+                                  ui_heap_->GetCPUDescriptorHandleForHeapStart(),
+                                  ui_heap_->GetGPUDescriptorHandleForHeapStart());
+     LoadSettings();
++    WarmPipelines();  // POP3 port patch
+     Begin();
+     LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
+     return true;
+@@ -555,6 +668,13 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+ 
+ // another renderer may take the window next: the GPU finishes and ImGui lets go first
+ D3D12Backend::~D3D12Backend() {
++    {  // POP3 port patch
++        std::lock_guard<std::mutex> lock(async_mu_);
++        async_stop_ = true;
++    }
++    async_cv_.notify_all();
++    for (auto& t : async_pool_) t.join();
++    if (pso_list_) std::fclose(pso_list_);
+     if (ready_) {
+         Flush();
+         std::lock_guard lock(app::UiLock());
+@@ -637,7 +757,7 @@ void D3D12Backend::CreateBackBufferViews() {
  void D3D12Backend::CreateHeaps() {
      srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
      smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
@@ -622,7 +745,7 @@ index 7945608..023fef2 100644
      dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
      CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
      for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
-@@ -696,6 +753,8 @@ void D3D12Backend::CreateGammaLut() {
+@@ -696,6 +816,8 @@ void D3D12Backend::CreateGammaLut() {
  
  void D3D12Backend::LoadSettings() {
      scale_ = app::RenderScale(guest_h_);
@@ -631,7 +754,53 @@ index 7945608..023fef2 100644
      texturedumper::Update();
      ext_ = g_extension.get();
      if (ext_) {
-@@ -819,6 +878,14 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -815,10 +937,60 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+     targets_.erase(it);
+ }
+ 
++// POP3 port patch
++constexpr size_t kSpareTargets = 8;
++
++void D3D12Backend::DropSpareTarget(size_t i) {
++    Target& t = spare_targets_[i].t;
++    free_rtv_.push_back(t.view);
++    CurrentFrame().garbage.push_back(t.res);
++    if (t.fb) CurrentFrame().garbage.push_back(t.fb);
++    spare_targets_.erase(spare_targets_.begin() + i);
++}
++
++void D3D12Backend::SetTargetAside(std::unordered_map<uint64_t, Target>::iterator it, uint64_t key) {
++    if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
++    if (spare_targets_.size() >= kSpareTargets) DropSpareTarget(0);
++    spare_targets_.push_back({key, std::move(it->second)});
++    targets_.erase(it);
++}
++
++// t takes the texture and view set aside for the key at t's size, cleared like a new one
++bool D3D12Backend::TakeSpareTarget(uint64_t key, Target& t) {
++    for (size_t i = 0; i < spare_targets_.size(); i++) {
++        Target& sp = spare_targets_[i].t;
++        if (spare_targets_[i].key != key || sp.gw != t.gw || sp.gh != t.gh) continue;
++        // one made as a bloom target or not, as a new one would be now
++        if (sp.post != (post_next_ && !shown_.count(sp.data))) continue;
++        t.res = std::move(sp.res);
++        t.view = sp.view;
++        t.w = sp.w;
++        t.h = sp.h;
++        t.fmt = sp.fmt;
++        t.state = sp.state;
++        t.post = sp.post;
++        if (sp.fb) CurrentFrame().garbage.push_back(sp.fb);
++        spare_targets_.erase(spare_targets_.begin() + i);
++        Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
++        float black[4] = {0, 0, 0, 0};
++        cl_->ClearRenderTargetView(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), black, 0, nullptr);
++        return true;
++    }
++    return false;
++}
++
+ // the host texture of a new target, at render scale or the extension's
  bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
      float sc = scale_;
      if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
@@ -646,7 +815,33 @@ index 7945608..023fef2 100644
      t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
      t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
      D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-@@ -926,7 +993,16 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
+@@ -899,15 +1071,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+     TargetSlot slot = FindTargetSlot(s, depth, alt);
+     UpdateTargetUsed(slot.data);
+     if (slot.sized) return &slot.it->second;
+-    if (slot.it != targets_.end()) ReleaseTarget(slot.it);
++    if (slot.it != targets_.end()) {
++        if (depth) ReleaseTarget(slot.it);
++        else SetTargetAside(slot.it, slot.key);  // POP3 port patch
++    }
+     Target t;
+     t.depth = depth;
+     t.gw = slot.gw;
+     t.gh = slot.gh;
+-    if (!CreateTargetResource(t, s)) return nullptr;
+-    g_perf.targets++;
+-    // an empty pool drops the new resource with t
+-    if (!CreateTargetView(t)) return nullptr;
++    if (depth || !TakeSpareTarget(slot.key, t)) {
++        if (!CreateTargetResource(t, s)) return nullptr;
++        g_perf.targets++;
++        // an empty pool drops the new resource with t
++        if (!CreateTargetView(t)) return nullptr;
++    }
+     t.data = slot.data;
+     t.bytes = GuestPitch(slot.gw) * slot.gh;
+     if (depth) t.bytes = slot.gw * slot.gh * 4;
+@@ -926,7 +1103,16 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
  }
  
  bool D3D12Backend::BindTargets(const State& s) {
@@ -664,19 +859,194 @@ index 7945608..023fef2 100644
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
      if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
      if (!rt && !ds) return false;
-@@ -1139,6 +1215,11 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1129,15 +1315,184 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
+     DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over), cb.gpu, slot, si);
+ }
+ 
+-ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
++uint32_t FillInputLayout(const PsoKey& k, D3D12_INPUT_ELEMENT_DESC el[16]);
++
++// POP3 port patch
++void D3D12Backend::QueueAsync(AsyncJob job) {
++    {
++        std::lock_guard<std::mutex> lock(async_mu_);
++        async_jobs_.push_back(std::move(job));
++    }
++    if (async_pool_.empty()) {
++        unsigned n = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
++        for (unsigned i = 0; i < n; i++) async_pool_.emplace_back([this] { AsyncWorker(); });
++        LOGR("d3d12: shaders and pipelines are made on %u background thread%s", n, n == 1 ? "" : "s");
++    }
++    async_cv_.notify_one();
++}
++
++void D3D12Backend::AsyncWorker() {
++    for (;;) {
++        AsyncJob j;
++        {
++            std::unique_lock<std::mutex> lock(async_mu_);
++            async_cv_.wait(lock, [this] { return async_stop_ || !async_jobs_.empty(); });
++            if (async_stop_) return;
++            j = std::move(async_jobs_.front());
++            async_jobs_.pop_front();
++        }
++        AsyncDone d;
++        d.hash = j.hash;
++        d.pso = j.pso;
++        d.warm = j.warm;
++        d.key = j.key;
++        if (j.pso) {
++            j.desc.InputLayout.pInputElementDescs = j.el;  // the job moved
++            if (FAILED(dev_->CreateGraphicsPipelineState(&j.desc, IID_PPV_ARGS(&d.state))) && !j.warm)
++                LOGE("d3d12: pipeline creation failed");
++        } else {
++            ComPtr<ID3DBlob> err;
++            if (FAILED(D3DCompile(j.src.data(), j.src.size(), nullptr, nullptr, nullptr, j.entry.c_str(),
++                                  j.profile.c_str(), D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &d.code, &err))) {
++                LOGE("d3d12: %s compile failed: %s", j.profile.c_str(),
++                     err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
++                d.code = nullptr;
++            } else {
++                SaveCachedShader(j.hash, d.code.Get());
++            }
++        }
++        std::lock_guard<std::mutex> lock(async_mu_);
++        async_done_.push_back(std::move(d));
++        async_ready_++;
++    }
++}
++
++void D3D12Backend::DrainAsync() {
++    if (!async_ready_.load(std::memory_order_relaxed)) return;
++    std::vector<AsyncDone> done;
++    {
++        std::lock_guard<std::mutex> lock(async_mu_);
++        done.swap(async_done_);
++        async_ready_ = 0;
++    }
++    for (AsyncDone& d : done) {
++        if (!d.pso) {
++            async_shaders_.erase(d.hash);
++            auto& b = blobs_[d.hash];  // (a draw that could not wait may have compiled it meanwhile)
++            if (!b) b = d.code;
++            g_perf.shaders++;
++            continue;
++        }
++        async_psos_.erase(d.hash);
++        if (psos_.count(d.hash)) continue;
++        if (d.warm && !d.state) continue;  // a stale line of the list: made again if a draw asks
++        psos_[d.hash] = d.state;
++        g_perf.psos++;
++        if (d.state) ListPipeline(d.key, d.hash);
++    }
++}
++
++bool ShaderCacheOff() {
++    static const bool off = std::getenv("XBE_NO_SHADER_CACHE") != nullptr;  // test aid
++    return off;
++}
++
++// The list of pipelines made, cache\pipelines.bin in the data folder: a head, then the keys.
++constexpr uint32_t kPsoListMagic = 0x4C505358;  // "XSPL"
++constexpr uint32_t kPsoListVersion = 1;
++constexpr size_t kPsoListMax = 50000;
++
++void D3D12Backend::ListPipeline(const PsoKey& k, uint64_t h) {
++    if (!pso_list_ || listed_.size() >= kPsoListMax || !listed_.insert(h).second) return;
++    std::fwrite(&k, sizeof(k), 1, pso_list_);
++    std::fflush(pso_list_);
++}
++
++// Makes the pipelines of earlier runs again, in the background, from the shaders in the cache. A key whose shaders
++// are no longer there (the shader generator changed) is dropped from the list.
++void D3D12Backend::WarmPipelines() {
++    if (ShaderCacheOff()) return;
++    std::filesystem::path dir = app::DataDir() / "cache";
++    std::error_code ec;
++    std::filesystem::create_directories(dir, ec);
++    std::filesystem::path file = dir / "pipelines.bin";
++    std::vector<PsoKey> keys;
++    const uint32_t head[3] = {kPsoListMagic, kPsoListVersion, uint32_t(sizeof(PsoKey))};
++    if (FILE* f = _wfopen(file.c_str(), L"rb")) {
++        uint32_t h[3] = {};
++        if (fread(h, sizeof(h), 1, f) == 1 && !std::memcmp(h, head, sizeof(head))) {
++            PsoKey k;
++            while (keys.size() < kPsoListMax && fread(&k, sizeof(k), 1, f) == 1) keys.push_back(k);
++        }
++        fclose(f);
++    }
++    std::vector<PsoKey> kept;
++    for (const PsoKey& k : keys) {
++        uint64_t h = Hash(&k, sizeof(k));
++        if (listed_.count(h) || k.topo == uint32_t(Topology::Points)) continue;
++        ID3DBlob* sh[2] = {};
++        const uint64_t hs[2] = {k.vs, k.ps};
++        for (int i = 0; i < 2; i++) {
++            auto it = blobs_.find(hs[i]);
++            if (it == blobs_.end()) {
++                ComPtr<ID3DBlob> code;
++                if (!LoadCachedShader(hs[i], code)) break;
++                it = blobs_.emplace(hs[i], code).first;
++            }
++            sh[i] = it->second.Get();
++        }
++        if (!sh[0] || !sh[1]) continue;
++        listed_.insert(h);
++        kept.push_back(k);
++        AsyncJob j;
++        j.hash = h;
++        j.pso = j.warm = true;
++        j.key = k;
++        j.vs = sh[0];
++        j.ps = sh[1];
++        j.desc.InputLayout.NumElements = FillInputLayout(k, j.el);
++        FillPipelineDesc(k, sh[0], sh[1], j.desc);
++        async_psos_.insert(h);
++        QueueAsync(std::move(j));
++    }
++    // written anew with the keys kept, then left open for the ones this run adds
++    pso_list_ = _wfopen(file.c_str(), L"wb");
++    if (pso_list_) {
++        std::fwrite(head, sizeof(head), 1, pso_list_);
++        if (!kept.empty()) std::fwrite(kept.data(), sizeof(PsoKey), kept.size(), pso_list_);
++        std::fflush(pso_list_);
++    }
++    if (!kept.empty()) LOGR("d3d12: %zu pipelines of earlier runs are made again in the background", kept.size());
++}
++
++ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash,
++                                bool async) {
+     // one source can hold several entry points
+     uint64_t profile_seed = Hash(profile, std::strlen(profile));
+     uint64_t entry_seed = Hash(entry, std::strlen(entry), profile_seed);
+     hash = Hash(src.data(), src.size(), entry_seed);
+     auto it = blobs_.find(hash);
+-    if (it != blobs_.end()) return it->second.Get();
++    // (an empty entry of one being made in the background: a draw that can't wait compiles it here)
++    if (it != blobs_.end() && (it->second || async || !async_shaders_.count(hash))) return it->second.Get();
      ComPtr<ID3DBlob> code;
      ComPtr<ID3DBlob> err;
-     PerfScope perf_compile{g_perf.compile};
 +    // POP3 port patch: compiled shaders are kept on disk, so only the first run that meets a shader compiles it
 +    if (LoadCachedShader(hash, code)) {
 +        blobs_[hash] = code;
 +        return code.Get();
 +    }
++    if (async) {
++        if (async_shaders_.insert(hash).second) {
++            AsyncJob j;
++            j.hash = hash;
++            j.src = src;
++            j.entry = entry;
++            j.profile = profile;
++            QueueAsync(std::move(j));
++        }
++        blobs_[hash] = nullptr;
++        return nullptr;
++    }
+     PerfScope perf_compile{g_perf.compile};
      g_perf.shaders++;
      HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
-                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
-@@ -1149,9 +1230,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1149,9 +1504,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -702,8 +1072,7 @@ index 7945608..023fef2 100644
 +}
 +
 +bool D3D12Backend::LoadCachedShader(uint64_t hash, ComPtr<ID3DBlob>& code) {
-+    static const bool off = std::getenv("XBE_NO_SHADER_CACHE") != nullptr;  // test aid
-+    if (off) return false;
++    if (ShaderCacheOff()) return false;
 +    FILE* f = _wfopen(ShaderCacheFile(hash).c_str(), L"rb");
 +    if (!f) return false;
 +    uint32_t head[3] = {};
@@ -717,6 +1086,7 @@ index 7945608..023fef2 100644
 +
 +// written beside its name and renamed, so a file cut short is never read
 +void D3D12Backend::SaveCachedShader(uint64_t hash, ID3DBlob* code) {
++    if (ShaderCacheOff()) return;
 +    std::filesystem::path file = ShaderCacheFile(hash), tmp = file;
 +    tmp += ".tmp";
 +    FILE* f = _wfopen(tmp.c_str(), L"wb");
@@ -732,15 +1102,42 @@ index 7945608..023fef2 100644
  // a full screen pass's pipeline: solid, no culling, one target, writing all channels; callers set the blend
  D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps,
                                                                          DXGI_FORMAT rtv) const {
-@@ -1358,6 +1485,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
-     if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d, k.sprite);
+@@ -1350,16 +1751,33 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+     uint64_t h = Hash(&k, sizeof(k));
+     auto it = psos_.find(h);
+     if (it != psos_.end()) return it->second.Get();
++    bool points = k.topo == uint32_t(Topology::Points);
++    if (draw_async_ && !points) {  // POP3 port patch
++        if (async_psos_.insert(h).second) {
++            AsyncJob j;
++            j.hash = h;
++            j.pso = true;
++            j.key = k;
++            j.vs = vs;
++            j.ps = ps;
++            j.desc.InputLayout.NumElements = FillInputLayout(k, j.el);
++            FillPipelineDesc(k, vs, ps, j.desc);
++            QueueAsync(std::move(j));
++        }
++        return nullptr;
++    }
+     D3D12_INPUT_ELEMENT_DESC el[16];
+     uint32_t n = FillInputLayout(k, el);
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+     d.InputLayout = {el, n};
+     FillPipelineDesc(k, vs, ps, d);
+-    if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d, k.sprite);
++    if (points) ExpandPoints(d, k.sprite);
      ComPtr<ID3D12PipelineState> pso;
      g_perf.psos++;
 +    PerfScope perf_compile{g_perf.compile};  // POP3 port patch: a pipeline's creation counts as compile time
      if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
      psos_[h] = pso;
++    if (pso && !points) ListPipeline(k, h);
      return pso.Get();
-@@ -1595,6 +1723,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+ }
+ 
+@@ -1595,6 +2013,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -748,7 +1145,7 @@ index 7945608..023fef2 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1611,7 +1740,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1611,7 +2030,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
      if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
@@ -791,7 +1188,33 @@ index 7945608..023fef2 100644
      }
      return BindGuestTexture(s, stage, d, fi, stages);
  }
-@@ -1783,7 +1946,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -1681,10 +2134,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+     if (vit != shader_src_.end()) {
+         sh.vs_code = blobs_[vit->second].Get();
+         sh.vh = vit->second;
+-        return;
++        // (one being made in the background that this draw can't wait for is compiled below)
++        if (sh.vs_code || draw_async_ || !async_shaders_.count(sh.vh)) return;
+     }
+     std::string src = ReversedDepthHlsl(VertexHlsl(s, a, sh));
+-    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0", sh.vh);
++    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0", sh.vh, draw_async_);
+     shader_src_[sh.vkey] = sh.vh;
+ }
+ 
+@@ -1709,9 +2163,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+     if (pit != shader_src_.end()) {
+         sh.ps_code = blobs_[pit->second].Get();
+         sh.ph = pit->second;
+-        return;
++        if (sh.ps_code || draw_async_ || !async_shaders_.count(sh.ph)) return;
+     }
+-    sh.ps_code = Compile(PixelHlsl(pk), "main", "ps_5_0", sh.ph);
++    sh.ps_code = Compile(PixelHlsl(pk), "main", "ps_5_0", sh.ph, draw_async_);
+     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
+ }
+ 
+@@ -1783,7 +2237,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
          bool tg = targets_.count(SizedTargetKey(d.data, Format(d.format).depth, d.width, d.height));
          fprintf(cap_.file, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height,
                  tg ? " target" : "", res ? "" : " unbound");
@@ -800,7 +1223,19 @@ index 7945608..023fef2 100644
              cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
          }
      }
-@@ -2004,6 +2167,21 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1985,6 +2439,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     if (!BindTargets(s)) return;
+     if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return;
+ 
++    // POP3 port patch: 3D draws wait for a shader or pipeline being made in the background; 2D ones (full screen
++    // passes, the HUD, menus) never do: a frame without one of those is a wrong frame
++    DrainAsync();
++    draw_async_ = app::Get().async_shaders && !a.pretransformed;
++
+     // vertex shader
+     DrawShaders sh = ClassifyShaders(s, a, count);
+     if (sh.prog) EnsureProgramHash(s);
+@@ -2004,6 +2463,21 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      PsoKey k;
      BuildPipelineKey(s, a, sh.vh, sh.ph, k);
      k.sprite = sh.sprite;
@@ -822,7 +1257,7 @@ index 7945608..023fef2 100644
      ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
      if (!pso) return;
      if (ext_) binds_ = {};  // the extension may set anything
-@@ -2241,13 +2419,27 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,13 +2715,27 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -852,7 +1287,7 @@ index 7945608..023fef2 100644
      CreateBackBufferViews();
      bb_w_ = w;
      bb_h_ = h;
-@@ -2256,6 +2448,13 @@ void D3D12Backend::ResizeSwap() {
+@@ -2256,6 +2744,13 @@ void D3D12Backend::ResizeSwap() {
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
@@ -866,7 +1301,7 @@ index 7945608..023fef2 100644
      for (auto& t : cap_tex_) {
          char name[32];
          snprintf(name, sizeof(name), "tex_%08X", t.data);
-@@ -2320,7 +2519,101 @@ void D3D12Backend::RenderUi() {
+@@ -2320,7 +2815,101 @@ void D3D12Backend::RenderUi() {
      ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cl_.Get());
  }
  
@@ -968,7 +1403,7 @@ index 7945608..023fef2 100644
      D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
-@@ -2384,6 +2677,11 @@ void D3D12Backend::Present(const Surface& front) {
+@@ -2384,6 +2973,11 @@ void D3D12Backend::Present(const Surface& front) {
      }
      ResizeSwap();
      Target* t = EnsureTarget(front, false);
@@ -980,7 +1415,7 @@ index 7945608..023fef2 100644
      if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
      if (t) Resolve(*t);
      if (ramp_dirty_) UploadGammaRamp();
-@@ -2419,6 +2717,11 @@ void D3D12Backend::ApplySettings() {
+@@ -2419,10 +3013,17 @@ void D3D12Backend::ApplySettings() {
      if (texturedumper::Update()) ReleasePackTextures();
      float want = app::RenderScale(guest_h_);
      bool remake = ext_ && ext_->Settings();
@@ -992,6 +1427,12 @@ index 7945608..023fef2 100644
      if (std::fabs(want - scale_) > 1e-4f || remake) {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
+         targets_.clear();
++        for (SpareTarget& sp : spare_targets_) free_rtv_.push_back(sp.t.view);
++        spare_targets_.clear();
+         scale_ = want;
+         if (ext_) ext_->Reset(*this);
+         bound_rt_ = bound_ds_ = nullptr;
 diff --git a/runtime/gpu/ext.h b/runtime/gpu/ext.h
 index c813135..26dae41 100644
 --- a/runtime/gpu/ext.h

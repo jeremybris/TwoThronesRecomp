@@ -123,6 +123,13 @@ Depth precision: the game's vertex programs take the viewport's scale and offset
 depth was computed by subtracting two nearly equal numbers and surfaces lying almost on each other flickered
 (a window of the tower on the title screen). The patch makes the exact path accept the game's constants.
 
+Stutter and speed (following the Warrior Within port): a shader or pipeline a 3D draw first needs during play
+is made on background threads and that draw is left out for the few frames it takes, instead of the frame
+waiting (`async_shaders` in settings.toml, on by default; 2D draws still wait). The pipelines made are listed in
+`cache/pipelines.bin` and made again in the background at the next start. A colour surface the game draws to at
+two sizes keeps both textures instead of making one again twice a frame, which took the render thread from
+about 14 ms to 8 ms a frame in the first courtyard.
+
 Known problems and things not yet tested:
 - The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the
   frame rate limit only takes effect below 30.
