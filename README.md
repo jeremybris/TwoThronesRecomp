@@ -92,6 +92,7 @@ it is open. Settings are kept in `settings.toml` beside the exe.
 | Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
 | Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display | at once |
 | Bloom: Off, Original, High, Very High | at once |
+| Console contrast | at once |
 | HDR output, paper white (80 to 500 nits), peak brightness (400 to 4000 nits) | at once |
 | Skip startup logos, skip story intro | next start |
 
@@ -107,6 +108,11 @@ work surface, shrinks and blurs them there and adds the result back. The setting
 passes: Original is the console's (the work surface is 640x480), High twice that, Very High four times. Off
 leaves out the draw that adds the result. The same setting sizes the game's soft focus passes, which Off does
 not remove.
+
+Console contrast shows the game's gamma ramp, which darkens the shadows (level 16 becomes 7, 64 becomes 58) the
+way the console did on its way to a television. It is off by default, which shows the picture as the game drew
+it; before this setting existed the ramp was always applied. The setting comes from the Sands of Time port
+(jeremybris/PrinceOfPersia-SoT-Recompiled), where the game sets the same ramp.
 
 Known problems and things not yet tested:
 - The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the

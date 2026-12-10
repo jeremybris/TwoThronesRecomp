@@ -1,8 +1,8 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..e005483 100644
+index 9c1f9e5..dd54ada 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
-@@ -36,6 +36,13 @@ struct Settings {
+@@ -36,6 +36,15 @@ struct Settings {
      bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
      uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
      uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
@@ -13,10 +13,12 @@ index 9c1f9e5..e005483 100644
 +    uint32_t hdr_peak = 1000;        // nits
 +    // POP3 port patch: the title's bloom. 0 off, 1 at the console's resolution, 2 at twice that, 3 at four times
 +    uint32_t bloom = 3;
++    // POP3 port patch: the title's gamma ramp is shown (the console's contrast); off, the picture as it was drawn
++    bool console_contrast = false;
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
-@@ -55,6 +62,18 @@ float RenderScale(uint32_t guest_height);
+@@ -55,6 +64,18 @@ float RenderScale(uint32_t guest_height);
  bool Widescreen();
  
  std::filesystem::path ExeDir();
@@ -35,7 +37,7 @@ index 9c1f9e5..e005483 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -115,5 +134,9 @@ extern const GameInfo kGame;
+@@ -115,5 +136,9 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -353,7 +355,7 @@ index cdd9cdb..e65379d 100644
                      MB_ICONERROR);
          return 1;
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..72730ce 100644
+index fef8136..119b1f4 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
 @@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
@@ -365,19 +367,20 @@ index fef8136..72730ce 100644
  
  }  // namespace
  
-@@ -74,6 +74,11 @@ void Load() {
+@@ -74,6 +74,12 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
      s.join_ip = t["join_ip"].value_or(s.join_ip);
 +    s.hdr = t["hdr"].value_or(s.hdr);
 +    s.hdr_paper_white = std::clamp(t["hdr_paper_white"].value_or(s.hdr_paper_white), 80u, 500u);
 +    s.hdr_peak = std::clamp(t["hdr_peak"].value_or(s.hdr_peak), 400u, 4000u);
++    s.console_contrast = t["console_contrast"].value_or(s.console_contrast);
 +    s.bloom = std::min(t["bloom"].value_or(s.bloom), 3u);
 +    s.widescreen = std::min(t["widescreen"].value_or(s.widescreen), 2u);
      s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
      for (const Option& o : kGame.options) {
          if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
-@@ -99,6 +104,11 @@ toml::table Table() {
+@@ -99,6 +105,12 @@ toml::table Table() {
                    {"dump_textures", s.dump_textures},
                    {"texture_dump_format", int64_t(s.texture_dump_format)},
                    {"join_ip", s.join_ip},
@@ -385,11 +388,12 @@ index fef8136..72730ce 100644
 +                  {"hdr_paper_white", int64_t(s.hdr_paper_white)},
 +                  {"hdr_peak", int64_t(s.hdr_peak)},
 +                  {"bloom", int64_t(s.bloom)},
++                  {"console_contrast", s.console_contrast},
 +                  {"widescreen", int64_t(s.widescreen)},
                    {"audio_output", int64_t(s.audio_output)}};
      for (const Option& o : kGame.options) {
          if (o.flag) t.insert(o.key, *o.flag);
-@@ -170,6 +180,9 @@ Mode CachedOutput() {
+@@ -170,6 +182,9 @@ Mode CachedOutput() {
  
  // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
  bool Widescreen() {
@@ -1231,7 +1235,7 @@ index 001d1e1..c45519f 100644
      GUEST_ORIG(BinkNextFrame)(ctx, base);
  }
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index 17f89c4..3799130 100644
+index 17f89c4..71cab3f 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
 @@ -60,6 +60,10 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
@@ -1293,7 +1297,60 @@ index 17f89c4..3799130 100644
  // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
  // fade from it at its first frames
  HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
-@@ -733,6 +757,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
+@@ -556,6 +580,31 @@ HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
+ }
+ HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
+ 
++// POP3 port patch: the title's gamma ramp is kept, so the console contrast setting can leave it out and bring it
++// back while playing: without it the picture is shown as drawn (a straight ramp).
++namespace {
++uint8_t g_ramp_kept[768];
++bool g_ramp_have = false, g_ramp_shown = true;
++void ShowRamp(const uint8_t* ramp) {
++    if (ramp) {
++        if (!g_ramp_have || std::memcmp(g_ramp_kept, ramp, sizeof(g_ramp_kept)))
++            LOGI("d3d: gamma ramp, red 16 to %u, 64 to %u, 128 to %u, 192 to %u, 255 to %u", ramp[16], ramp[64], ramp[128],
++                 ramp[192], ramp[255]);
++        std::memcpy(g_ramp_kept, ramp, sizeof(g_ramp_kept));
++        g_ramp_have = true;
++    }
++    if (!g_backend || !g_ramp_have) return;
++    g_ramp_shown = app::Get().console_contrast;
++    if (g_ramp_shown) {
++        g_backend->SetGamma(g_ramp_kept);
++        return;
++    }
++    uint8_t straight[768];
++    for (int i = 0; i < 256; i++) straight[i] = straight[256 + i] = straight[512 + i] = uint8_t(i);
++    g_backend->SetGamma(straight);
++}
++}  // namespace
++
+ // The library keeps the ramp in one of two device slots for GetGammaRamp: both get it, whichever one its index names
+ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+     uint8_t ramp[768];
+@@ -564,7 +613,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+         for (uint32_t slot = 0; slot < 2; slot++)
+             std::memcpy(HostPtr(kDevice + XDK_CDevice_GammaRamps + slot * sizeof(ramp)), ramp, sizeof(ramp));
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+-    if (g_backend) g_backend->SetGamma(ramp);
++    ShowRamp(ramp);
+     return 0;
+ }
+ 
+@@ -648,9 +697,10 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
+         uint32_t i = Dev(kDevSwapCount) & 1;
+         if (Dev(XDK_CDevice_GammaPending + i * 4) == 1) {
+             SetDev(XDK_CDevice_GammaPending + i * 4, 0);
+-            g_backend->SetGamma(static_cast<const uint8_t*>(HostPtr(kDevice + XDK_CDevice_GammaRamps + i * 0x300)));
++            ShowRamp(static_cast<const uint8_t*>(HostPtr(kDevice + XDK_CDevice_GammaRamps + i * 0x300)));
+         }
+     }
++    if (g_ramp_have && g_ramp_shown != app::Get().console_contrast) ShowRamp(nullptr);  // the setting changed
+     Walk(Dev(kDevPush));  // reports asked for at the end of the frame
+     if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
+     app::Pace();
+@@ -733,6 +783,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
          SetSimple(method, v);
          W32(kRenderState + rs * 4, v);  // titles read their states back from the library's table
      } else if (rs < gpu::kRsMax) {
@@ -1301,7 +1358,7 @@ index 17f89c4..3799130 100644
          SetComplex(rs, v);
      }
      return 0;
-@@ -1210,11 +1235,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -1210,11 +1261,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  // drawing
  
@@ -1465,7 +1522,7 @@ index 17f89c4..3799130 100644
      return 0;
  }
  
-@@ -1223,7 +1399,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
+@@ -1223,7 +1425,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
      Walk(Dev(kDevPush));
      SyncDeferred();
      const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
@@ -1474,7 +1531,7 @@ index 17f89c4..3799130 100644
      return 0;
  }
  
-@@ -1305,12 +1481,14 @@ void EndPrimitive() {
+@@ -1305,12 +1507,14 @@ void EndPrimitive() {
      uint32_t prim = g_im_prim, count = uint32_t(g_im_vertices.size() / 64), handle = g_state.vs_handle;
      g_im_prim = 0;
      if (!prim || !count) return;
@@ -1491,7 +1548,7 @@ index 17f89c4..3799130 100644
          if (from) {
              m.vs->program = from->program;
              m.vs->program_type = from->program_type;
-@@ -1504,6 +1682,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
+@@ -1504,6 +1708,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
      LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
      if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
      Walk(Dev(kDevPush));

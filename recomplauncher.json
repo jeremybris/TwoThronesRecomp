@@ -329,6 +329,29 @@
       }
     },
     {
+      "id": "console_contrast",
+      "label": "Console contrast",
+      "group": "Graphics",
+      "help": "The console darkened the picture's shadows on its way to the television. On is as the console showed it, with deep shadows that can hide dark things. Off is the picture as the game drew it.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "console_contrast": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "console_contrast": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "console_contrast": "false"
+      }
+    },
+    {
       "id": "fps",
       "label": "Frame rate limit",
       "group": "Graphics",
