@@ -198,22 +198,26 @@ index a7ddee4..206194b 100644
                          L" is a different release of the game than this build was made from, and will most likely "
                          L"crash.\n\nStart it anyway?";
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..b1cbf7d 100644
+index cdd9cdb..7ec1c47 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
-@@ -7,9 +7,11 @@
+@@ -7,11 +7,15 @@
  #endif
  #include <windows.h>
  #include <dbghelp.h>
 +#include <shellapi.h>
++#include <tlhelp32.h>
  #include <timeapi.h>
  
  #include <algorithm>
 +#include <atomic>
  #include <chrono>
  #include <csignal>
++#include <cstdlib>
  #include <cwchar>
-@@ -19,6 +21,7 @@
+ #include <thread>
+ 
+@@ -19,6 +23,7 @@
  #include <backends/imgui_impl_win32.h>
  
  #include "app/app.h"
@@ -221,7 +225,7 @@ index cdd9cdb..b1cbf7d 100644
  #include "core/input.h"
  #include "core/log.h"
  #include "gpu/backend.h"
-@@ -49,7 +52,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+@@ -49,7 +54,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
          }
          kernel::LogGuestStack(*t->ctx, 256);
      }
@@ -230,7 +234,7 @@ index cdd9cdb..b1cbf7d 100644
      CreateDirectoryW(dir.c_str(), nullptr);
      SYSTEMTIME t;
      GetLocalTime(&t);
-@@ -179,6 +182,64 @@ std::filesystem::path ExeDir() {
+@@ -179,6 +184,64 @@ std::filesystem::path ExeDir() {
      return std::filesystem::path(p).parent_path();
  }
  
@@ -295,7 +299,7 @@ index cdd9cdb..b1cbf7d 100644
  int Instance() {
      static const int n = [] {
          const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
-@@ -220,11 +281,42 @@ uint32_t RefreshRate() {
+@@ -220,11 +283,180 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -311,8 +315,146 @@ index cdd9cdb..b1cbf7d 100644
 +
 +uint32_t TitleRate() { return g_title_rate; }
 +
++// POP3 port patch: the freeze watchdog. Pace runs once a frame on the title's thread; when it has not run for
++// kFreezeMs the watchdog writes where every thread is to the log (host return addresses as module+offset, the guest
++// threads' registers and return addresses) and a dump in CrashDumps, a few times a run at most. It cannot see a
++// game that keeps presenting the same picture.
++namespace {
++
++constexpr ULONGLONG kFreezeMs = 5000;
++constexpr int kFreezeReports = 3;
++std::atomic<ULONGLONG> g_last_frame{0};
++
++struct HostStack {
++    DWORD id = 0;
++    int count = 0;
++    DWORD64 pc[40]{};
++};
++
++// the thread is suspended: nothing here may allocate or log, the thread may hold the heap's or the log's lock
++void WalkSuspended(HANDLE th, HostStack& st) {
++    CONTEXT c{};
++    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
++    if (!GetThreadContext(th, &c)) return;
++    while (st.count < int(std::size(st.pc)) && c.Rip) {
++        st.pc[st.count++] = c.Rip;
++        DWORD64 base = 0;
++        if (PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) {
++            void* handler = nullptr;
++            DWORD64 frame = 0;
++            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler, &frame, nullptr);
++        } else {
++            // a leaf: the return address is at the top of its stack
++            if (IsBadReadPtr(reinterpret_cast<void*>(c.Rsp), 8)) break;
++            c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
++            c.Rsp += 8;
++        }
++    }
++}
++
++void LogFreeze(double seconds) {
++    LOGR("freeze: no frame for %.1f s; where every thread is follows, and a dump goes to CrashDumps", seconds);
++    static HostStack stacks[96];
++    int n = 0;
++    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
++    if (snap != INVALID_HANDLE_VALUE) {
++        THREADENTRY32 te{};
++        te.dwSize = sizeof(te);
++        for (BOOL ok = Thread32First(snap, &te); ok && n < int(std::size(stacks)); ok = Thread32Next(snap, &te)) {
++            if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
++            HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
++                                   te.th32ThreadID);
++            if (!th) continue;
++            HostStack& st = stacks[n];
++            st = {};
++            st.id = te.th32ThreadID;
++            if (SuspendThread(th) != DWORD(-1)) {
++                WalkSuspended(th, st);
++                ResumeThread(th);
++                n++;
++            }
++            CloseHandle(th);
++        }
++        CloseHandle(snap);
++    }
++    using Describe = HRESULT(WINAPI*)(HANDLE, PWSTR*);
++    static const Describe describe = reinterpret_cast<Describe>(
++        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
++    for (int i = 0; i < n; i++) {
++        const HostStack& st = stacks[i];
++        char name[64] = "";
++        if (HANDLE th = describe ? OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, st.id) : nullptr) {
++            PWSTR w = nullptr;
++            if (SUCCEEDED(describe(th, &w)) && w) {
++                WideCharToMultiByte(CP_UTF8, 0, w, -1, name, sizeof(name), nullptr, nullptr);
++                LocalFree(w);
++            }
++            CloseHandle(th);
++        }
++        LOGR("freeze: host thread %lu %s", st.id, name);
++        for (int k = 0; k < st.count; k++) {
++            HMODULE mod = nullptr;
++            wchar_t path[MAX_PATH] = L"";
++            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                                   reinterpret_cast<LPCWSTR>(st.pc[k]), &mod) &&
++                GetModuleFileNameW(mod, path, MAX_PATH)) {
++                const wchar_t* base = std::wcsrchr(path, L'\\');
++                LOGR("freeze:   %ls+%llX", base ? base + 1 : path,
++                     static_cast<unsigned long long>(st.pc[k] - reinterpret_cast<DWORD64>(mod)));
++            } else {
++                LOGR("freeze:   %llX", static_cast<unsigned long long>(st.pc[k]));
++            }
++        }
++    }
++    for (auto& t : kernel::Threads())
++        if (t->ctx) {
++            LOGR("freeze: guest thread %X", t->id);
++            kernel::LogGuestStack(*t->ctx, 96);
++        }
++    WriteCrashDump(nullptr);
++    logx::Flush();
++}
++
++void FreezeWatch() {
++    int reports = 0;
++    bool frozen = false;
++    ULONGLONG seen = 0;
++    for (;;) {
++        Sleep(500);
++        ULONGLONG last = g_last_frame, now = GetTickCount64();
++        if (frozen && last != seen) {
++            LOGR("freeze: frames again after %.1f s", (last - seen) / 1000.0);
++            frozen = false;
++        }
++        if (!frozen && now - last >= kFreezeMs && reports < kFreezeReports) {
++            frozen = true;
++            seen = last;
++            reports++;
++            LogFreeze((now - last) / 1000.0);
++        }
++    }
++}
++
++}  // namespace
++
  void Pace() {
      using clock = std::chrono::steady_clock;
++    {
++        static const bool watching = [] {
++            g_last_frame = GetTickCount64();
++            if (!std::getenv("XBE_NO_FREEZE_WATCH")) std::thread(FreezeWatch).detach();
++            return true;
++        }();
++        (void)watching;
++        g_last_frame = GetTickCount64();
++        // test aid: XBE_TEST_FREEZE=<seconds into the run> holds this thread for 8 s once
++        static double hold = std::getenv("XBE_TEST_FREEZE") ? std::atof(std::getenv("XBE_TEST_FREEZE")) : 0;
++        static const ULONGLONG began = GetTickCount64();
++        if (hold > 0 && GetTickCount64() - began > ULONGLONG(hold * 1000)) {
++            hold = 0;
++            Sleep(8000);
++        }
++    }
      static clock::time_point next = clock::now();
      uint32_t cap = Get().fps_cap;
      if (cap == kFpsCapRefresh) cap = RefreshRate();
@@ -338,7 +480,7 @@ index cdd9cdb..b1cbf7d 100644
      auto now = clock::now();
      if (!cap) {
          next = now;
-@@ -261,7 +353,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -261,7 +493,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -347,7 +489,7 @@ index cdd9cdb..b1cbf7d 100644
      app::Load();
      if (app::kGame.init) app::kGame.init();
      if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-@@ -270,6 +362,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -270,6 +502,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      app::GameFiles game;
      if (!app::FindGame(game)) return 1;
      if (!app::PrepareGameCode(game)) return 1;
@@ -355,7 +497,7 @@ index cdd9cdb..b1cbf7d 100644
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
  
-@@ -304,7 +397,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -304,7 +537,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());

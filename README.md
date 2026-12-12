@@ -131,6 +131,10 @@ waiting (`async_shaders` in settings.toml, on by default; 2D draws still wait). 
 two sizes keeps both textures instead of making one again twice a frame, which took the render thread from
 about 14 ms to 8 ms a frame in the first courtyard.
 
+Freeze watchdog: when the game has shown no new frame for 5 seconds, the runtime writes where every thread is
+to `logs/twothrones.log` (lines starting `freeze:`) and a dump to `CrashDumps`, at most three times a run. It
+cannot see a game that keeps showing the same picture. `XBE_NO_FREEZE_WATCH` turns it off.
+
 Known problems and things not yet tested:
 - The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the
   frame rate limit only takes effect below 30.
