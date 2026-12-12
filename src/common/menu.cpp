@@ -256,6 +256,33 @@ void DrawMenu() {
     ImGui::Separator();
     if (ImGui::Button("Close")) open = false;
     ImGui::SameLine();
+    // every setting of this menu as a first install has it; the ones the menu does not show stay
+    static bool test_default = std::getenv("POP3_MENU_DEFAULT") != nullptr;  // test aid: pressed once, a second in
+    bool test_press = test_default && GetTickCount64() - g_started > 15000;
+    if (test_press) test_default = false;
+    if (ImGui::Button("Default") || test_press) {
+        const app::Settings d;
+        s.display_mode = d.display_mode;
+        s.width = d.width;
+        s.height = d.height;
+        s.widescreen = d.widescreen;
+        s.render_percent = d.render_percent;
+        s.aniso = d.aniso;
+        s.bloom = d.bloom;
+        s.soft_focus = d.soft_focus;
+        s.console_contrast = d.console_contrast;
+        s.vsync = d.vsync;
+        s.fps_cap = d.fps_cap;
+        s.hdr = d.hdr;
+        s.hdr_paper_white = d.hdr_paper_white;
+        s.hdr_peak = d.hdr_peak;
+        g_show_fps = false;
+        g_skip_logos = true;
+        g_skip_story_intro = false;
+        display = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sets every setting here back to what a new install has.");
+    ImGui::SameLine();
     // Quit Game asks once more; the window closes as it does from its own close button
     if (!quit_asked) {
         if (ImGui::Button("Quit Game")) quit_asked = quit_focus = true;

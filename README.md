@@ -84,7 +84,8 @@ in `analysis/shots/status_*.png`.
 The game's **Options** screen (main menu and pause menu) shows a **Y Recomp Settings** prompt on its button
 line; press **Y** there (R on the keyboard). **F1**, or **Back + Start** on the controller, opens the same overlay at any time
 (`src/common/menu.cpp`). It works with mouse, keyboard or controller, and the game gets no input while
-it is open. Settings are kept in `settings.toml` beside the exe.
+it is open. Settings are kept in `settings.toml` beside the exe. **Default**, at the bottom, sets every
+setting of the menu back to what a new install has.
 
 | Setting | Applies |
 |---|---|
