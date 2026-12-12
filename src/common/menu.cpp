@@ -144,7 +144,7 @@ bool ValueCombo(const char* label, uint32_t& value, const uint32_t* values, cons
     return true;
 }
 
-void DrawMenu() {
+void DrawMenu(double fps) {
     app::Settings& s = app::Get();
     bool changed = false, display = false;
     ImGuiIO& io = ImGui::GetIO();
@@ -219,7 +219,10 @@ void DrawMenu() {
         changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 4);
         // the game speed is tied to the rate the game asks for, so the runtime never goes above it
         if (uint32_t rate = app::TitleRate()) ImGui::TextDisabled("The game runs at %u; a higher limit changes nothing.", rate);
+        // the checkbox keeps the rate on screen during play; the menu itself always shows the rate right now
         changed |= ImGui::Checkbox("Show frame rate", &g_show_fps);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(now: %.0f fps)", fps);
     }
 
     ImGui::SeparatorText("HDR");
@@ -346,7 +349,7 @@ void MenuUi(double fps) {
     ImGuiIO& io = ImGui::GetIO();
     bool open = g_open.load();
     io.MouseDrawCursor = open;
-    if (open) DrawMenu();
+    if (open) DrawMenu(fps);
     else if (g_options_page.load()) DrawOptionsPrompt();
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     if (g_show_fps) {

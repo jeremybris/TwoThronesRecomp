@@ -91,7 +91,7 @@ setting of the menu back to what a new install has.
 |---|---|
 | Display mode (fullscreen, borderless, windowed), resolution | at once |
 | Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
-| Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display | at once |
+| Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display (the menu also shows the rate right now) | at once |
 | Bloom: Off, Original, High, Very High | at once |
 | Soft focus | at once |
 | Console contrast | at once |
