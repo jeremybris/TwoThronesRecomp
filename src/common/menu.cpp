@@ -214,10 +214,10 @@ void DrawMenu(double fps) {
         ImGui::TextDisabled(s.console_contrast ? "As the console showed it: deep shadows that can hide dark things."
                                                : "The picture as the game drew it.");
         changed |= ImGui::Checkbox("VSync", &s.vsync);
-        const uint32_t fps_values[] = {30, 60, app::kFpsCapRefresh, 0};
-        const char* fps_names[] = {"30", "60", "Monitor refresh rate", "Unlimited"};
-        changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 4);
-        // the game speed is tied to the rate the game asks for, so the runtime never goes above it
+        const uint32_t fps_values[] = {30, 60, 120, 144, app::kFpsCapRefresh, 0};
+        const char* fps_names[] = {"30 (as the console)", "60", "120", "144", "Monitor refresh rate", "Unlimited"};
+        changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 6);
+        // shown only with POP3_FIXED_STEP: the game's speed is then tied to the rate the game asks for
         if (uint32_t rate = app::TitleRate()) ImGui::TextDisabled("The game runs at %u; a higher limit changes nothing.", rate);
         // the checkbox keeps the rate on screen during play; the menu itself always shows the rate right now
         changed |= ImGui::Checkbox("Show frame rate", &g_show_fps);

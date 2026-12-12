@@ -136,8 +136,10 @@ to `logs/twothrones.log` (lines starting `freeze:`) and a dump to `CrashDumps`, 
 cannot see a game that keeps showing the same picture. `XBE_NO_FREEZE_WATCH` turns it off.
 
 Known problems and things not yet tested:
-- The game runs at 30 frames a second, the rate it asks the console for. Its speed is tied to that rate, so the
-  frame rate limit only takes effect below 30.
+- The console ran the game at 30 frames a second with a time step fixed to that rate. Here the step follows the
+  real frame time (a hook on `sub_000DB340`, after the Warrior Within port), so the game plays at the same speed
+  at any frame rate and the frame rate limit decides: 30, 60, 120, 144, the monitor's rate or unlimited.
+  `POP3_FIXED_STEP=1` in the environment keeps the console's step and its 30.
 - Shaders are compiled the first time the game needs them, which shows as short stutters (bursts of up to
   half a second when a menu or level first appears). They are then kept in `cache\shaders` in the data
   folder, so later runs do not compile them again. Deleting that folder is safe.
