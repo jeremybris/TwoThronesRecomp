@@ -394,10 +394,10 @@ index a9ad5ad..a4a3536 100644
      MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
 diff --git a/runtime/app/game_code_linux.cpp b/runtime/app/game_code_linux.cpp
 new file mode 100644
-index 0000000..78b86c5
+index 0000000..7d1d817
 --- /dev/null
 +++ b/runtime/app/game_code_linux.cpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,226 @@
 +// POP3 port patch (Linux): the recompiled game code, <exe>.so, in place of game_code.cpp. A build made from source
 +// has it beside the executable already. A release has not: the first start builds it from the player's own game, as
 +// on Windows, with the recompiler shipped in the compiler folder and the system's clang++ and lld. Progress goes to
@@ -443,6 +443,8 @@ index 0000000..78b86c5
 +
 +bool Fail(const std::string& what) {
 +    LOGE("Game code: %s", what.c_str());
++    // a launcher's setup step shows the last lines printed, and nobody is there to press a box's button
++    if (PrepareOnly()) return Say(what), false;
 +    MessageBoxW(nullptr, compat::Wide(what).c_str(), kGame.short_title, MB_ICONERROR);
 +    return false;
 +}
@@ -532,10 +534,11 @@ index 0000000..78b86c5
 +    fs::create_directories(work, ec);
 +    fs::create_directories(CompileLog().parent_path(), ec);
 +    fs::remove(CompileLog(), ec);
++    fs::remove(stamp_file, ec);  // a build cut short never looks finished
 +    auto began = std::chrono::steady_clock::now();
 +    Say("First start: building the game's code from your copy. This takes a few minutes and happens once.");
 +    LOGR("Game code: translating %s", IMAGE_XBE);
-+    Say("  translating " IMAGE_XBE);
++    Say("progress 0.02 Translating the game's code");
 +    fs::path xbe = work / IMAGE_XBE;
 +    std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(xbe_data.data()), std::streamsize(xbe_data.size()));
 +    if (!Run({(CompilerDir() / "xbe_recomp").string(), config.string(), xbe.string(), work.string(), "--xdk",
@@ -571,13 +574,19 @@ index 0000000..78b86c5
 +        running--;
 +        done++;
 +        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) ok = false;
-+        if (ok && (done % 8 == 0 || done == sources.size())) Say("  compiled " + std::to_string(done) + " of " + std::to_string(sources.size()));
++        if (ok) {
++            // the lines a launcher reads (progress <0-1> <text>), which read well enough in a terminal too
++            char at[16];
++            snprintf(at, sizeof(at), "%.3f", 0.05 + 0.9 * double(done) / double(sources.size()));
++            Say(std::string("progress ") + at + " Compiling the game's code: file " + std::to_string(done) + " of " +
++                std::to_string(sources.size()));
++        }
 +        if (!ok) next = sources.size();  // the ones running end, no more start
 +    }
 +    if (!ok) return Fail("Compiling the game's code failed. See logs/compile.log.");
 +
 +    LOGR("Game code: linking %s.so", name.c_str());
-+    Say("  linking");
++    Say("progress 0.97 Linking the game's code");
 +    fs::path tmp = so;
 +    tmp += ".tmp";
 +    std::vector<std::string> link = {"clang++", "-shared", "-fuse-ld=lld", "-nostdlib", "-o", tmp.string()};
@@ -589,7 +598,7 @@ index 0000000..78b86c5
 +    fs::remove_all(work, ec);
 +    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
 +    LOGR("Game code: built in %.0f s", secs);
-+    Say("  done");
++    Say("progress 1 The game is ready");
 +    return true;
 +}
 +
@@ -993,7 +1002,7 @@ index cdd9cdb..5d1472c 100644
          return 1;
 diff --git a/runtime/app/main_linux.cpp b/runtime/app/main_linux.cpp
 new file mode 100644
-index 0000000..97cf221
+index 0000000..3836d37
 --- /dev/null
 +++ b/runtime/app/main_linux.cpp
 @@ -0,0 +1,696 @@
@@ -1549,7 +1558,7 @@ index 0000000..97cf221
 +    SDL_MessageBoxFlags kind = (flags & 0xF0) == MB_ICONERROR     ? SDL_MESSAGEBOX_ERROR
 +                               : (flags & 0xF0) == MB_ICONWARNING ? SDL_MESSAGEBOX_WARNING
 +                                                                  : SDL_MESSAGEBOX_INFORMATION;
-+    if (!SDL_WasInit(SDL_INIT_VIDEO)) return (flags & MB_YESNO) ? IDNO : IDOK;
++    if (!SDL_WasInit(SDL_INIT_VIDEO) || app::PrepareOnly()) return (flags & MB_YESNO) ? IDNO : IDOK;
 +    if (flags & MB_YESNO) {
 +        const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, IDNO, "No"},
 +                                                    {(flags & MB_DEFBUTTON2) ? 0u : Uint32(SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT), IDYES, "Yes"}};
@@ -1582,7 +1591,7 @@ index 0000000..97cf221
 +    else LogSystem();
 +
 +    // a --prepare run needs no display
-+    bool video = SDL_Init(SDL_INIT_VIDEO);
++    bool video = !PrepareOnly() && SDL_Init(SDL_INIT_VIDEO);
 +    if (!video && !PrepareOnly()) {
 +        LOGE("SDL could not open a display: %s", SDL_GetError());
 +        std::fprintf(stderr, "No display: %s\n", SDL_GetError());

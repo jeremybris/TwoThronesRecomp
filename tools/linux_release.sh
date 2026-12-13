@@ -39,8 +39,9 @@ stage="/tmp/$name"
 rm -rf "$stage"; mkdir -p "$stage/assets" "$stage/compiler"
 cp "$out/TwoThrones" "$out/libdxcompiler.so" "$out/libdxil.so" "$stage/"
 cp -r "$out/compiler/xbe_recomp" "$out/compiler/config" "$out/compiler/include" "$out/compiler/xdk" "$stage/compiler/"
-cp "$src/README.md" "$src/sdk/THIRD_PARTY.txt" "$stage/"
+# recomplauncher.json at the top of the package, beside the executable, as in the Windows zip: RecompLauncher reads it there
+cp "$src/README.md" "$src/sdk/THIRD_PARTY.txt" "$src/recomplauncher.json" "$stage/"
 strip "$stage/TwoThrones" "$stage/compiler/xbe_recomp"
-tar -C /tmp -czf "$src/$name.tar.gz" "$name"
+tar -C "$stage" -czf "$src/$name.tar.gz" .
 ls -la "$src/$name.tar.gz"
 for f in TwoThrones compiler/xbe_recomp; do echo "$f needs $(objdump -T "$stage/$f" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"; done

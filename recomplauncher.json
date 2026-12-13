@@ -33,7 +33,8 @@
   ],
   "start": {
     "program": [
-      "TwoThrones.exe"
+      "TwoThrones.exe",
+      "TwoThrones"
     ],
     "args": [
       "--game={input:game}"
@@ -41,7 +42,8 @@
   },
   "prepare": {
     "program": [
-      "TwoThrones.exe"
+      "TwoThrones.exe",
+      "TwoThrones"
     ],
     "args": [
       "--prepare",
@@ -49,7 +51,6 @@
     ],
     "label": "The game's code, built for this PC from your copy",
     "done": [
-      "{data}/TwoThrones.dll",
       "{data}/TwoThrones_built.txt"
     ]
   },
@@ -86,6 +87,12 @@
       "version": "10",
       "graphics": {
         "d3d12": "11_0"
+      }
+    },
+    "linux": {
+      "glibc": "2.39",
+      "graphics": {
+        "vulkan": "1.1"
       }
     }
   },
@@ -454,7 +461,7 @@
       "id": "hdr",
       "label": "HDR output",
       "group": "HDR",
-      "help": "Needs an HDR display with Use HDR turned on in Windows, and the Direct3D 12 renderer.",
+      "help": "Needs an HDR display with Use HDR turned on in Windows, and the Direct3D 12 renderer. Windows only.",
       "choices": [
         {
           "label": "Off",

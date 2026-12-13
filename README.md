@@ -18,7 +18,7 @@ files extracted from it with `default.xbe` at the top.
   PC) and shows the port's settings on the game's page.
 - **Without it:** unzip the release, put your copy in its `assets` folder, and start `TwoThrones.exe`.
   The first start does the same setup behind a progress window.
-- **On Linux:** see [Linux](#linux) below.
+- **On Linux:** RecompLauncher works the same way (install `clang` and `lld` first); without it, see [Linux](#linux) below.
 
 ### Launcher options
 
@@ -31,7 +31,9 @@ All off unless given; without them the game behaves as before.
 | `--prepare` | Builds the game code without a window, printing `progress 0.4 Text` lines, then exits (0 when it worked). A wrong copy prints `wrong-input game <reason>`. |
 
 [`recomplauncher.json`](recomplauncher.json) tells RecompLauncher how to use these. `release.bat <version>`
-puts it at the top of the release zip (`TwoThrones-v<version>-Windows-x64.zip`). The port has no updater
+puts it at the top of the release zip (`TwoThrones-v<version>-Windows-x64.zip`), and
+`tools/linux_release.sh <version>` at the top of the Linux package (`TwoThrones-v<version>-Linux-x64.tar.gz`):
+the one file serves both, naming `TwoThrones.exe` and `TwoThrones` as the program. The port has no updater
 of its own.
 
 ## Layout
@@ -176,7 +178,7 @@ Known problems and things not yet tested:
 The port also runs as a native Linux program (x86-64): an SDL window, Vulkan for the picture, SDL for
 sound and controllers.
 
-**From a release:** unpack `TwoThrones-v<version>-Linux-x64.tar.gz`, put your copy of the game (its
+**From a release:** unpack `TwoThrones-v<version>-Linux-x64.tar.gz` into a folder of its own, put your copy of the game (its
 `.iso`, or the extracted files) in the `assets` folder, and start `./TwoThrones` from a terminal. The
 first start builds the game's code from your copy with your system's `clang++` and `lld` (install them
 first: `sudo apt install clang lld`, `sudo dnf install clang lld` or `sudo pacman -S clang lld`); it
@@ -204,7 +206,7 @@ What differs from Windows:
 - Vulkan is the only renderer.
 - No HDR output, texture packs or texture dumps.
 - The first start has no progress window: progress is printed in the terminal.
-- No boot splash or RecompLauncher integration.
+- No boot splash.
 
 It was brought up under WSL2 with a software Vulkan driver: the game starts, plays into the first level
 and draws correctly there. It has not been run on a real Linux desktop with a graphics card yet, so
