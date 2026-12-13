@@ -291,3 +291,10 @@ XPP_MemoryUnitType          = 0x564800
 at = 0x0002ACD1
 call = "NoMovieOverlay"
 on_true = 0x0002AD01
+
+# Particle sprites change picture 30 times a second, not once a frame: see ParticlePictureHeld in src/game/hooks.cpp.
+# 0x42E57C begins the block of sub_0042E0B0 that counts toward the next picture, 0x42E6CE follows it.
+[[hook]]
+at = 0x0042E57C
+call = "ParticlePictureHeld"
+on_true = 0x0042E6CE

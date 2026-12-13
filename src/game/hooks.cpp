@@ -32,6 +32,37 @@ bool NoMovieOverlay(X86Context&, uint8_t*) { return true; }
 // rounding carried to the next frame. With that the game no longer needs the console's 30 frames a second, so the
 // runtime's hold on it is lifted and the frame rate limit of the settings decides. POP3_FIXED_STEP=1 leaves the
 // console's step and pace.
+namespace {
+
+// true for the frame that begins a new 1/30 s of game time: every frame at the console's pace
+bool g_picture_tick = true;
+// XBE_PERF: frames, and how often the picture block ran and was held, in the last second
+uint32_t g_picture_frames = 0, g_picture_ran = 0, g_picture_held = 0;
+
+void StepPictureClock() {
+    static float time = 0;
+    float step;
+    std::memcpy(&step, HostPtr(0x5F0758), 4);  // the step just set, in seconds
+    if (!(step > 0)) step = 0;
+    constexpr float kPicture = 1.0f / 30;
+    time += std::min(step, kPicture);
+    g_picture_tick = time >= kPicture - 1e-4f;
+    if (g_picture_tick) time = std::max(time - kPicture, 0.0f);
+    static const bool perf = std::getenv("XBE_PERF") != nullptr;
+    if (!perf) return;
+    using clock = std::chrono::steady_clock;
+    static clock::time_point at = clock::now();
+    g_picture_frames++;
+    if (clock::now() - at < std::chrono::seconds(1)) return;
+    at = clock::now();
+    if (g_picture_ran || g_picture_held)
+        LOGI("game: particle pictures in %u frames: turned for %u particles, held for %u", g_picture_frames,
+             g_picture_ran, g_picture_held);
+    g_picture_frames = g_picture_ran = g_picture_held = 0;
+}
+
+}  // namespace
+
 X86_EXTERN_FUNC(__imp__sub_000DB340);
 X86_FUNC(sub_000DB340) {
     static const bool fixed = std::getenv("POP3_FIXED_STEP") != nullptr;
@@ -57,4 +88,19 @@ X86_FUNC(sub_000DB340) {
     LOG_FIRST(1, "game: the time step follows the frame time (first: 1/%.0f s)", rate);
     __imp__sub_000DB340(ctx, base);
     W32(0x92A5C4, screen);
+    StepPictureClock();
+}
+
+// ---- particle sprites change picture 30 times a second (after the Warrior Within port)
+// The particle update (sub_0042E0B0) moves each particle by the time that passed, but turns a sprite to the next
+// picture of its sheet by calls: a count per particle rises each call, and at the emitter's delay the picture
+// changes, at once with no delay. That was 30 calls a second; here it is one a frame, and the flames of the title
+// screen ran through their pictures several times too fast. The [[hook]] sits at the head of that block (0x42E57C)
+// and skips it (to 0x42E6CE) except on the frames that begin a new 1/30 s of game time, where it runs as on the
+// console. POP3_FAST_PICTURES=1 leaves the block alone (test aid).
+bool ParticlePictureHeld(X86Context&, uint8_t*) {
+    static const bool off = std::getenv("POP3_FAST_PICTURES") != nullptr;
+    const bool held = !off && !g_picture_tick;
+    (held ? g_picture_held : g_picture_ran)++;
+    return held;
 }
