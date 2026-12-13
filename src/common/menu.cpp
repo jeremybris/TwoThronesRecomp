@@ -5,7 +5,14 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/uio.h>
+#include <unistd.h>
+
+#include "core/linux_compat.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -37,12 +44,23 @@ std::atomic<bool> g_open{false};
 std::atomic<bool> g_options_page{false};  // the game's Options page is the menu page on top
 
 // guest memory the host can read, so a pointer the game has not set yet cannot fault
+#ifndef _WIN32
+// Linux: the kernel copies the bytes for us, and says so when it cannot
+bool Readable(uint32_t va, uint32_t size) {
+    uint8_t copy[64];
+    if (va < 0x10000 || size > sizeof(copy)) return false;
+    iovec to{copy, size};
+    iovec from{kernel::g_base + va, size};
+    return process_vm_readv(getpid(), &to, 1, &from, 1, 0) == ssize_t(size);
+}
+#else
 bool Readable(uint32_t va, uint32_t size) {
     MEMORY_BASIC_INFORMATION mi;
     if (va < 0x10000 || !VirtualQuery(kernel::g_base + va, &mi, sizeof(mi))) return false;
     if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
     return static_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize >= kernel::g_base + va + size;
 }
+#endif
 
 // The game's menus ("Magma") keep a stack of open pages: 8 byte entries, begin and end at +0x14 and +0x18 of the
 // menu object at 0x5AF540 (the game's own Back at 0x191A0 pops it). An entry's second word carries the top 16 bits
@@ -105,6 +123,7 @@ struct Res {
 const std::vector<Res>& Resolutions() {
     static const std::vector<Res> list = [] {
         std::vector<Res> v;
+#ifdef _WIN32
         MONITORINFOEXW mi{};
         mi.cbSize = sizeof(mi);
         GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTOPRIMARY), &mi);
@@ -112,6 +131,11 @@ const std::vector<Res>& Resolutions() {
         dm.dmSize = sizeof(dm);
         for (DWORD i = 0; EnumDisplaySettingsW(mi.szDevice, i, &dm); i++) {
             Res r{dm.dmPelsWidth, dm.dmPelsHeight};
+#else
+        // Linux: the display's modes as SDL lists them
+        for (const app::Mode& m : app::DisplayModes()) {
+            Res r{m.width, m.height};
+#endif
             if (r.w < 640 || r.h < 480) continue;
             bool seen = false;
             for (const Res& o : v) seen |= o.w == r.w && o.h == r.h;
@@ -317,10 +341,32 @@ void MenuInit() {
     std::string list;
     if (g_skip_logos) list = "LOGORP";
     if (g_skip_story_intro) list += list.empty() ? "P3C_010" : ",P3C_010";
+#ifdef _WIN32
     _putenv_s("XBE_SKIP_MOVIES", list.empty() ? "none" : list.c_str());
+#else
+    setenv("XBE_SKIP_MOVIES", list.empty() ? "none" : list.c_str(), 1);
+#endif
 }
 
 // GameInfo::window: the game window is up and ImGui has its context, before the renderer builds the font texture
+#ifndef _WIN32
+// Linux: a serif font where the common distributions keep one
+void MenuWindow(void*) {
+    for (const char* path : {"/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+                             "/usr/share/fonts/liberation-serif/LiberationSerif-Regular.ttf",
+                             "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf",
+                             "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+                             "/usr/share/fonts/TTF/DejaVuSerif.ttf", "/usr/share/fonts/gnu-free/FreeSerif.ttf",
+                             "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"}) {
+        if (FILE* f = std::fopen(path, "rb")) std::fclose(f);
+        else continue;
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();  // stays the menu's font
+        g_prompt_font = io.Fonts->AddFontFromFileTTF(path, kPromptFontPixels);
+        if (g_prompt_font) return;
+    }
+}
+#else
 void MenuWindow(void*) {
     wchar_t dir[MAX_PATH];
     if (!GetWindowsDirectoryW(dir, MAX_PATH)) return;
@@ -334,6 +380,7 @@ void MenuWindow(void*) {
         if (g_prompt_font) return;
     }
 }
+#endif
 
 // GameInfo::message, window thread
 bool MenuMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {

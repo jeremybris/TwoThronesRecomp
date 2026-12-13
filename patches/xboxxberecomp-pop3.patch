@@ -1,5 +1,223 @@
+diff --git a/cmake/XbeRecomp.cmake b/cmake/XbeRecomp.cmake
+index 1d3bbdb..59b560d 100644
+--- a/cmake/XbeRecomp.cmake
++++ b/cmake/XbeRecomp.cmake
+@@ -27,14 +27,31 @@ FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git G
+ FetchContent_Declare(vulkan_headers GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git GIT_TAG v1.4.304
+     GIT_SHALLOW TRUE)
+ # DXC as Microsoft releases it: SPIR-V for Vulkan, which the Windows SDK's build leaves out
+-FetchContent_Declare(dxc
+-    URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip
+-    URL_HASH SHA256=9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4
+-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
++if(WIN32)
++    FetchContent_Declare(dxc
++        URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip
++        URL_HASH SHA256=9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4
++        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
++else()
++    # POP3 port patch (Linux): the same release's Linux build, libdxcompiler.so with its headers
++    FetchContent_Declare(dxc
++        URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz
++        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
++endif()
+ FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3 vulkan_headers dxc)
++if(NOT WIN32)
++    # POP3 port patch (Linux): dxgiformat.h alone, the format names the renderers share
++    FetchContent_Declare(directx_headers GIT_REPOSITORY https://github.com/microsoft/DirectX-Headers.git
++        GIT_TAG v1.614.1 GIT_SHALLOW TRUE SOURCE_SUBDIR none)
++    FetchContent_MakeAvailable(directx_headers)
++endif()
+ # the shader compiler the Vulkan renderer runs, dxcompiler.dll and dxil.dll: the release's unless XBE_DXC_DIR says
+ if(NOT XBE_DXC_DIR)
+-    set(XBE_DXC_DIR ${dxc_SOURCE_DIR}/bin/x64)
++    if(WIN32)
++        set(XBE_DXC_DIR ${dxc_SOURCE_DIR}/bin/x64)
++    else()
++        set(XBE_DXC_DIR ${dxc_SOURCE_DIR}/lib)
++    endif()
+ endif()
+ 
+ # What the game needs to build its code on the player's PC (runtime/app/game_code.cpp), beside the executables: the
+@@ -53,11 +70,17 @@ foreach(layout ${XBE_LAYOUTS})
+     list(APPEND XBE_COPY_LAYOUTS COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/xdk/${build}
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different ${layout} ${XBE_COMPILER_DIR}/xdk/${build})
+ endforeach()
++# POP3 port patch (Linux): there the player's own clang builds the code, none is copied
++if(WIN32)
++    set(XBE_COPY_TOOLCHAIN COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_LLVM_BIN}/clang.exe
++        ${XBE_LLVM_BIN}/lld-link.exe ${XBE_SDK_DIR}/tools/LLVM-LICENSE.txt ${XBE_COMPILER_DIR})
++else()
++    set(XBE_COPY_TOOLCHAIN)
++endif()
+ add_custom_target(compiler_files ALL
+     COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/config ${XBE_COMPILER_DIR}/include/cpu
+             ${XBE_COMPILER_DIR}/include/freestanding
+-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_LLVM_BIN}/clang.exe ${XBE_LLVM_BIN}/lld-link.exe
+-            ${XBE_SDK_DIR}/tools/LLVM-LICENSE.txt ${XBE_COMPILER_DIR}
++    ${XBE_COPY_TOOLCHAIN}
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_GAME_CONFIGS} ${XBE_COMPILER_DIR}/config
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_COMPILER_HEADERS} ${XBE_COMPILER_DIR}/include/cpu
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_FREESTANDING_HEADERS} ${XBE_COMPILER_DIR}/include/freestanding
+@@ -83,12 +106,26 @@ set(XBE_IMGUI_SOURCES
+     ${imgui_SOURCE_DIR}/imgui_draw.cpp
+     ${imgui_SOURCE_DIR}/imgui_tables.cpp
+     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+-    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+-    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+-    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
+     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
++if(WIN32)
++    list(APPEND XBE_IMGUI_SOURCES ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
++        ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp)
++else()
++endif()
+ 
+ file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
++# POP3 port patch (Linux): a file named *_linux.cpp is the Linux side of what the listed files do on Windows
++set(XBE_WINDOWS_ONLY app/main.cpp app/system_info.cpp app/splash.cpp app/handover.cpp app/game_code.cpp xdk/xnet.cpp gpu/texturedumper.cpp audio/xaudio2.cpp gpu/d3d11.cpp
++    gpu/d3d12.cpp)
++if(WIN32)
++    list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "_linux\\.cpp$")
++else()
++    foreach(f ${XBE_WINDOWS_ONLY})
++        list(REMOVE_ITEM XBE_RUNTIME_SOURCES ${XBE_SDK_DIR}/runtime/${f})
++    endforeach()
++    file(GLOB XBE_LINUX_SOURCES ${XBE_SDK_DIR}/runtime/*/*_linux.cpp)
++    set_source_files_properties(${XBE_LINUX_SOURCES} PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
++endif()
+ # SDL's headers go to the input code alone (it is linked LINK_ONLY)
+ set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
+ 
+@@ -106,12 +143,20 @@ function(add_xbe_image target xbe config partitions game_dir)
+         list(APPEND GEN_SOURCES ${GEN}/x86_recomp.${i}.cpp)
+     endforeach()
+     file(GLOB configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml ${XBE_SDK_DIR}/xdk/*/*.toml)
++    if(WIN32)
++        set(XBE_IMPORT_LIB COMMAND ${XBE_LLVM_BIN}/lld-link.exe /lib /machine:x64 /def:${GEN}/imports.def
++            /out:${GEN}/code.lib)
++        set(XBE_IMPORT_FILES ${GEN}/code.lib)
++    else()
++        set(XBE_IMPORT_LIB)
++        set(XBE_IMPORT_FILES ${GEN}/host_imports.cpp)
++    endif()
+     add_custom_command(
+         OUTPUT ${GEN}/codegen.stamp
+         BYPRODUCTS ${GEN_SOURCES} ${GEN}/x86_recomp_shared.h ${GEN}/image_symbols.h ${GEN}/hook_exports.h
+-                   ${GEN}/exports.def ${GEN}/imports.def ${GEN}/code.lib
++                   ${GEN}/exports.def ${GEN}/imports.def ${XBE_IMPORT_FILES}
+         COMMAND xbe_recomp config/${config} --xdk ${XBE_SDK_DIR}/xdk
+-        COMMAND ${XBE_LLVM_BIN}/lld-link.exe /lib /machine:x64 /def:${GEN}/imports.def /out:${GEN}/code.lib
++        ${XBE_IMPORT_LIB}
+         COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/codegen.stamp
+         DEPENDS xbe_recomp ${configs} ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe}
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+@@ -125,35 +170,73 @@ function(add_xbe_image target xbe config partitions game_dir)
+     file(SHA1 ${xbe_file} xbe_sha1)
+     set(XBE_HASH ${CMAKE_CURRENT_BINARY_DIR}/${target}_xbe.cpp)
+     file(CONFIGURE OUTPUT ${XBE_HASH} CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")
+-    add_executable(${target} WIN32 ${XBE_RUNTIME_SOURCES} ${XBE_HOST_SOURCES} ${GAME_SOURCES} ${XBE_IMGUI_SOURCES} ${XBE_HASH})
+-    add_dependencies(${target} recompile_${target} compiler_files)
+-    # the import library of what the executable exports to its DLL goes to the compiler folder
+-    set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
+-    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
+-    target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+-    target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+-    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+-    target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers $<LINK_ONLY:SDL3::SDL3-static> d3d11 d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
+-    target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
+-    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)
+-    add_custom_command(TARGET ${target} POST_BUILD
+-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_DXC_DIR}/dxcompiler.dll ${XBE_DXC_DIR}/dxil.dll
+-                $<TARGET_FILE_DIR:${target}>)
++    if(WIN32)
++        add_executable(${target} WIN32 ${XBE_RUNTIME_SOURCES} ${XBE_HOST_SOURCES} ${GAME_SOURCES} ${XBE_IMGUI_SOURCES} ${XBE_HASH})
++        add_dependencies(${target} recompile_${target} compiler_files)
++        # the import library of what the executable exports to its DLL goes to the compiler folder
++        set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
++        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
++        target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
++        target_compile_options(${target} PRIVATE -fno-strict-aliasing)
++        target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
++        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers $<LINK_ONLY:SDL3::SDL3-static> d3d11 d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
++        target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
++        target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)
++        add_custom_command(TARGET ${target} POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_DXC_DIR}/dxcompiler.dll ${XBE_DXC_DIR}/dxil.dll
++                    $<TARGET_FILE_DIR:${target}>)
++
++        # without a C runtime: the executable passes on what the code calls
++        add_library(${target}_code SHARED ${GEN_SOURCES})
++        set_target_properties(${target}_code PROPERTIES OUTPUT_NAME ${target} CXX_EXTENSIONS OFF)
++        set_source_files_properties(${GEN_SOURCES} PROPERTIES GENERATED TRUE)
++        add_dependencies(${target}_code recompile_${target})
++        target_include_directories(${target}_code PRIVATE ${XBE_SDK_DIR}/runtime ${GEN})
++        target_include_directories(${target}_code SYSTEM PRIVATE ${XBE_SDK_DIR}/runtime/cpu/freestanding)
++        target_compile_definitions(${target}_code PRIVATE X86_GAME_CODE)
++        target_compile_options(${target}_code PRIVATE -fms-compatibility-version=19.40 -O2 -fno-strict-aliasing -nostdinc
++            -nostdinc++ -w)
++        target_link_libraries(${target}_code PRIVATE ${target})
++        target_link_options(${target}_code PRIVATE -fuse-ld=lld -Wl,/noentry,/nodefaultlib,/opt:noicf
++            -Wl,/def:${GEN}/exports.def)
++        # a stamp from an earlier build on the executable's first start would outrank this DLL
++        add_custom_command(TARGET ${target}_code POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:${target}_code>/${target}_built.txt)
++    else()
++        # POP3 port patch (Linux): the executable exports everything to the code's shared object, which it opens at
++        # run time; what it calls there itself goes through host_imports.cpp, as nothing is delay loaded on Linux
++        set_source_files_properties(${GEN}/host_imports.cpp PROPERTIES GENERATED TRUE)
++        add_library(${target}_imports STATIC ${GEN}/host_imports.cpp)
++        add_dependencies(${target}_imports recompile_${target})
++        target_include_directories(${target}_imports PRIVATE ${XBE_SDK_DIR}/runtime)
++        target_compile_options(${target}_imports PRIVATE -O1 -ffunction-sections -w)
++        add_executable(${target} ${XBE_RUNTIME_SOURCES} ${XBE_HOST_SOURCES} ${GAME_SOURCES} ${XBE_IMGUI_SOURCES} ${XBE_HASH})
++        add_dependencies(${target} recompile_${target} compiler_files)
++        set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
++        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
++        target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${dxc_SOURCE_DIR}/include
++            ${directx_headers_SOURCE_DIR}/include/directx)
++        target_compile_options(${target} PRIVATE -fno-strict-aliasing -ffunction-sections -fms-extensions
++            -Wno-format -Wno-unknown-pragmas)
++        target_compile_definitions(${target} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
++        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
++            $<LINK_ONLY:SDL3::SDL3-static> ${target}_imports dl pthread)
++        target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,--gc-sections -Wl,--export-dynamic
++            -Wl,--exclude-libs,lib${target}_imports.a)
++        add_custom_command(TARGET ${target} POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_DXC_DIR}/libdxcompiler.so ${XBE_DXC_DIR}/libdxil.so
++                    $<TARGET_FILE_DIR:${target}>)
+ 
+-    # without a C runtime: the executable passes on what the code calls
+-    add_library(${target}_code SHARED ${GEN_SOURCES})
+-    set_target_properties(${target}_code PROPERTIES OUTPUT_NAME ${target} CXX_EXTENSIONS OFF)
+-    set_source_files_properties(${GEN_SOURCES} PROPERTIES GENERATED TRUE)
+-    add_dependencies(${target}_code recompile_${target})
+-    target_include_directories(${target}_code PRIVATE ${XBE_SDK_DIR}/runtime ${GEN})
+-    target_include_directories(${target}_code SYSTEM PRIVATE ${XBE_SDK_DIR}/runtime/cpu/freestanding)
+-    target_compile_definitions(${target}_code PRIVATE X86_GAME_CODE)
+-    target_compile_options(${target}_code PRIVATE -fms-compatibility-version=19.40 -O2 -fno-strict-aliasing -nostdinc
+-        -nostdinc++ -w)
+-    target_link_libraries(${target}_code PRIVATE ${target})
+-    target_link_options(${target}_code PRIVATE -fuse-ld=lld -Wl,/noentry,/nodefaultlib,/opt:noicf
+-        -Wl,/def:${GEN}/exports.def)
+-    # a stamp from an earlier build on the executable's first start would outrank this DLL
+-    add_custom_command(TARGET ${target}_code POST_BUILD
+-        COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:${target}_code>/${target}_built.txt)
++        add_library(${target}_code SHARED ${GEN_SOURCES})
++        set_target_properties(${target}_code PROPERTIES OUTPUT_NAME ${target} PREFIX "" CXX_EXTENSIONS OFF)
++        set_source_files_properties(${GEN_SOURCES} PROPERTIES GENERATED TRUE)
++        add_dependencies(${target}_code recompile_${target})
++        target_include_directories(${target}_code PRIVATE ${XBE_SDK_DIR}/runtime ${GEN})
++        target_include_directories(${target}_code SYSTEM PRIVATE ${XBE_SDK_DIR}/runtime/cpu/freestanding)
++        target_compile_definitions(${target}_code PRIVATE X86_GAME_CODE)
++        target_compile_options(${target}_code PRIVATE -O2 -fno-strict-aliasing -nostdinc -nostdinc++ -w -fPIC)
++        target_link_options(${target}_code PRIVATE -fuse-ld=lld -nostdlib)
++        add_custom_command(TARGET ${target}_code POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:${target}_code>/${target}_built.txt)
++    endif()
+ endfunction()
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..53e835b 100644
+index 9c1f9e5..df54e09 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -36,6 +36,18 @@ struct Settings {
@@ -21,7 +239,16 @@ index 9c1f9e5..53e835b 100644
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
-@@ -55,6 +67,18 @@ float RenderScale(uint32_t guest_height);
+@@ -49,12 +61,27 @@ struct Mode {
+     uint32_t width, height;
+ };
+ Mode Desktop();
++#ifndef _WIN32
++std::vector<Mode> DisplayModes();  // POP3 port patch (Linux): the window's display's modes, each size once
++#endif
+ Mode Output();
+ float RenderScale(uint32_t guest_height);
+ // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
  bool Widescreen();
  
  std::filesystem::path ExeDir();
@@ -40,7 +267,20 @@ index 9c1f9e5..53e835b 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -115,5 +139,11 @@ extern const GameInfo kGame;
+@@ -68,6 +95,12 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+ bool PrepareGameCode(const GameFiles& game);
+ int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
+ void* Window();  // HWND
++#ifndef _WIN32
++// POP3 port patch (Linux): the game window is SDL's, which names the instance extensions its surface needs and
++// makes the surface. Instance and surface are Vulkan handles, passed untyped to keep Vulkan out of this header.
++std::vector<const char*> VulkanInstanceExtensions();
++bool CreateVulkanSurface(void* instance, void* surface_out);
++#endif
+ // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
+ bool OpenSplash();        // window thread, at launch; false without one, and the game window opens at once
+ void SplashFirstFrame();  // the game's first Swap: waits out the splash's minimum, then opens the game window
+@@ -115,5 +148,11 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -152,11 +392,66 @@ index a9ad5ad..a4a3536 100644
      for (const Image& image : images)
          if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
      MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
+diff --git a/runtime/app/game_code_linux.cpp b/runtime/app/game_code_linux.cpp
+new file mode 100644
+index 0000000..c60135a
+--- /dev/null
++++ b/runtime/app/game_code_linux.cpp
+@@ -0,0 +1,32 @@
++// POP3 port patch (Linux): the recompiled game code, <exe>.so, in place of game_code.cpp. A build made from source
++// has it beside the executable already.
++#include <filesystem>
++
++#include "app/app.h"
++#include "core/linux_compat.h"
++#include "core/log.h"
++#include "image_symbols.h"
++
++namespace dispatch {
++bool Load(const std::filesystem::path& dll);
++}
++
++namespace app {
++
++bool PrepareGameCode(const GameFiles&) {
++    namespace fs = std::filesystem;
++    std::string name;
++    for (auto& [xbe, exe] : kGame.images)
++        if (std::string(xbe) == IMAGE_XBE) name = exe;
++    std::error_code ec;
++    for (const fs::path& dir : {DataDir(), ExeDir()}) {
++        fs::path so = dir / (name + ".so");
++        if (!fs::exists(so, ec)) continue;
++        if (dispatch::Load(so)) return true;
++        LOGE("game code: %s did not load", so.c_str());
++    }
++    MessageBoxW(nullptr, L"The game's code was not found beside the executable.", kGame.short_title, MB_ICONERROR);
++    return false;
++}
++
++}  // namespace app
 diff --git a/runtime/app/game_files.cpp b/runtime/app/game_files.cpp
-index a7ddee4..206194b 100644
+index a7ddee4..9fd55b3 100644
 --- a/runtime/app/game_files.cpp
 +++ b/runtime/app/game_files.cpp
-@@ -70,11 +70,29 @@ std::string Sha1(const std::vector<uint8_t>& data) {
+@@ -1,5 +1,6 @@
+ // The game in assets: its files, or a disc image (.iso) with this executable's xbe on it. The xbe must be the one
+ // this executable was recompiled from; another release's would run its own data under this code.
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -7,6 +8,9 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include "core/linux_compat.h"  // POP3 port patch (Linux)
++#endif
+ 
+ #include <algorithm>
+ #include <cwctype>
+@@ -70,11 +74,29 @@ std::string Sha1(const std::vector<uint8_t>& data) {
      return hex;
  }
  
@@ -187,7 +482,7 @@ index a7ddee4..206194b 100644
          for (auto& e : fs::directory_iterator(assets, ec)) {
              std::wstring ext = e.path().extension().wstring();
              std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
-@@ -120,9 +138,11 @@ bool FindGame(GameFiles& game) {
+@@ -120,9 +142,11 @@ bool FindGame(GameFiles& game) {
      }
  
      if (other_name.empty()) {
@@ -511,11 +806,729 @@ index cdd9cdb..5d1472c 100644
          MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                      MB_ICONERROR);
          return 1;
+diff --git a/runtime/app/main_linux.cpp b/runtime/app/main_linux.cpp
+new file mode 100644
+index 0000000..97cf221
+--- /dev/null
++++ b/runtime/app/main_linux.cpp
+@@ -0,0 +1,696 @@
++// POP3 port patch (Linux): the host on Linux, in place of main.cpp, system_info.cpp, splash.cpp and handover.cpp. The
++// window is SDL's and its events are read on the main thread; the renderer is Vulkan. There is no boot splash, and
++// an image that starts another takes its place in the same process slot (kernel::Relaunch), so nothing is handed over.
++#include <SDL3/SDL.h>
++#include <SDL3/SDL_vulkan.h>
++
++#include <sys/sysinfo.h>
++#include <sys/utsname.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <clocale>
++#include <condition_variable>
++#include <csignal>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <fstream>
++#include <map>
++#include <thread>
++
++#include <imgui.h>
++
++#include "app/app.h"
++#include "core/diag.h"
++#include "core/input.h"
++#include "core/linux_compat.h"
++#include "core/log.h"
++#include "gpu/backend.h"
++#include "image_symbols.h"
++#include "kernel/kernel.h"
++
++namespace compat {
++
++std::wstring Wide(const std::string& utf8) {
++    std::wstring out;
++    for (size_t i = 0; i < utf8.size();) {
++        uint8_t c = uint8_t(utf8[i]);
++        uint32_t cp = c;
++        int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
++        if (more) cp = c & (0x3F >> more);
++        i++;
++        for (; more && i < utf8.size(); more--, i++) cp = (cp << 6) | (uint8_t(utf8[i]) & 0x3F);
++        out += wchar_t(cp);
++    }
++    return out;
++}
++
++std::string Narrow(const std::wstring& text) {
++    std::string out;
++    for (wchar_t w : text) {
++        uint32_t c = uint32_t(w);
++        if (c < 0x80) {
++            out += char(c);
++        } else if (c < 0x800) {
++            out += char(0xC0 | (c >> 6));
++            out += char(0x80 | (c & 0x3F));
++        } else if (c < 0x10000) {
++            out += char(0xE0 | (c >> 12));
++            out += char(0x80 | ((c >> 6) & 0x3F));
++            out += char(0x80 | (c & 0x3F));
++        } else {
++            out += char(0xF0 | (c >> 18));
++            out += char(0x80 | ((c >> 12) & 0x3F));
++            out += char(0x80 | ((c >> 6) & 0x3F));
++            out += char(0x80 | (c & 0x3F));
++        }
++    }
++    return out;
++}
++
++}  // namespace compat
++
++const wchar_t* _wgetenv(const wchar_t* name) {
++    static std::mutex lock;
++    static std::map<std::wstring, std::wstring> kept;
++    const char* v = std::getenv(compat::Narrow(name).c_str());
++    if (!v) return nullptr;
++    std::lock_guard<std::mutex> guard(lock);
++    std::wstring& slot = kept[name];
++    slot = compat::Wide(v);
++    return slot.c_str();
++}
++
++namespace app {
++
++namespace {
++
++SDL_Window* g_window = nullptr;
++std::vector<std::string> g_args;
++std::atomic<bool> g_focused{false};
++std::atomic<uint8_t> g_keys[256];
++std::atomic<bool> g_quit{false};
++Uint32 g_call_event = 0;  // a function for the main thread to run
++
++// SDL's key, as the Windows key code the game's own code asks for
++int KeyCode(SDL_Scancode sc) {
++    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return 'A' + (sc - SDL_SCANCODE_A);
++    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return '1' + (sc - SDL_SCANCODE_1);
++    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return VK_F1 + (sc - SDL_SCANCODE_F1);
++    switch (sc) {
++        case SDL_SCANCODE_0: return '0';
++        case SDL_SCANCODE_RETURN: return VK_RETURN;
++        case SDL_SCANCODE_KP_ENTER: return VK_RETURN;
++        case SDL_SCANCODE_ESCAPE: return VK_ESCAPE;
++        case SDL_SCANCODE_BACKSPACE: return VK_BACK;
++        case SDL_SCANCODE_TAB: return VK_TAB;
++        case SDL_SCANCODE_SPACE: return VK_SPACE;
++        case SDL_SCANCODE_LEFT: return VK_LEFT;
++        case SDL_SCANCODE_RIGHT: return VK_RIGHT;
++        case SDL_SCANCODE_UP: return VK_UP;
++        case SDL_SCANCODE_DOWN: return VK_DOWN;
++        case SDL_SCANCODE_LSHIFT: return VK_LSHIFT;
++        case SDL_SCANCODE_RSHIFT: return VK_RSHIFT;
++        case SDL_SCANCODE_LCTRL: return VK_LCONTROL;
++        case SDL_SCANCODE_RCTRL: return VK_RCONTROL;
++        default: return 0;
++    }
++}
++
++ImGuiKey UiKey(SDL_Scancode sc) {
++    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return ImGuiKey(ImGuiKey_A + (sc - SDL_SCANCODE_A));
++    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return ImGuiKey(ImGuiKey_1 + (sc - SDL_SCANCODE_1));
++    switch (sc) {
++        case SDL_SCANCODE_0: return ImGuiKey_0;
++        case SDL_SCANCODE_RETURN: return ImGuiKey_Enter;
++        case SDL_SCANCODE_KP_ENTER: return ImGuiKey_KeypadEnter;
++        case SDL_SCANCODE_ESCAPE: return ImGuiKey_Escape;
++        case SDL_SCANCODE_BACKSPACE: return ImGuiKey_Backspace;
++        case SDL_SCANCODE_DELETE: return ImGuiKey_Delete;
++        case SDL_SCANCODE_TAB: return ImGuiKey_Tab;
++        case SDL_SCANCODE_SPACE: return ImGuiKey_Space;
++        case SDL_SCANCODE_LEFT: return ImGuiKey_LeftArrow;
++        case SDL_SCANCODE_RIGHT: return ImGuiKey_RightArrow;
++        case SDL_SCANCODE_UP: return ImGuiKey_UpArrow;
++        case SDL_SCANCODE_DOWN: return ImGuiKey_DownArrow;
++        case SDL_SCANCODE_HOME: return ImGuiKey_Home;
++        case SDL_SCANCODE_END: return ImGuiKey_End;
++        case SDL_SCANCODE_PAGEUP: return ImGuiKey_PageUp;
++        case SDL_SCANCODE_PAGEDOWN: return ImGuiKey_PageDown;
++        case SDL_SCANCODE_PERIOD: return ImGuiKey_Period;
++        case SDL_SCANCODE_LSHIFT: return ImGuiKey_LeftShift;
++        case SDL_SCANCODE_RSHIFT: return ImGuiKey_RightShift;
++        case SDL_SCANCODE_LCTRL: return ImGuiKey_LeftCtrl;
++        case SDL_SCANCODE_RCTRL: return ImGuiKey_RightCtrl;
++        default: return ImGuiKey_None;
++    }
++}
++
++// window pixels for each of SDL's window units (a scaled desktop)
++float PixelScale() {
++    int w = 0, pw = 0;
++    SDL_GetWindowSize(g_window, &w, nullptr);
++    SDL_GetWindowSizeInPixels(g_window, &pw, nullptr);
++    return w > 0 ? float(pw) / float(w) : 1.0f;
++}
++
++// main thread only
++void ApplyNow() {
++    const Settings& s = Get();
++    if (s.display_mode == DisplayMode::Windowed) {
++        Mode out = Output();
++        float scale = PixelScale();
++        SDL_SetWindowFullscreen(g_window, false);
++        SDL_SetWindowBordered(g_window, true);
++        SDL_SetWindowSize(g_window, int(float(out.width) / scale), int(float(out.height) / scale));
++        SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
++        return;
++    }
++    // a chosen resolution in fullscreen is a mode of the display; borderless and the desktop's size fill the desktop
++    SDL_DisplayMode mode{};
++    bool exclusive = s.display_mode == DisplayMode::Fullscreen && s.width && s.height &&
++                     SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(g_window), int(s.width), int(s.height), 0.0f,
++                                                         true, &mode);
++    SDL_SetWindowFullscreenMode(g_window, exclusive ? &mode : nullptr);
++    SDL_SetWindowFullscreen(g_window, true);
++}
++
++void DumpThreads() {
++    gpu::g_capture = true;
++    for (auto& t : kernel::Threads())
++        if (t->ctx) {
++            LOGI("thread %X", t->id);
++            kernel::LogGuestStack(*t->ctx, 32);
++        }
++}
++
++// runs fn on the main thread and waits for it; the window's calls belong there
++void OnMainThread(std::function<void()> fn) {
++    struct Call {
++        std::function<void()> fn;
++        std::mutex lock;
++        std::condition_variable done_cv;
++        bool done = false;
++    } call;
++    call.fn = std::move(fn);
++    SDL_Event e{};
++    e.type = g_call_event;
++    e.user.data1 = &call;
++    if (!SDL_PushEvent(&e)) return;
++    std::unique_lock<std::mutex> lock(call.lock);
++    call.done_cv.wait(lock, [&] { return call.done; });
++}
++
++void RunCall(void* p) {
++    struct Call {
++        std::function<void()> fn;
++        std::mutex lock;
++        std::condition_variable done_cv;
++        bool done = false;
++    };
++    auto* call = static_cast<Call*>(p);
++    call->fn();
++    std::lock_guard<std::mutex> lock(call->lock);
++    call->done = true;
++    call->done_cv.notify_all();
++}
++
++// a crash: the guest registers and return addresses go to the log, then the signal takes its usual course (a core
++// dump where the system keeps them)
++void OnCrash(int sig, siginfo_t* info, void*) {
++    static std::atomic<bool> once{false};
++    if (!once.exchange(true)) {
++        kernel::Thread* t = kernel::Current();
++        LOGE("signal %d at address %p%s", sig, info ? info->si_addr : nullptr, t ? "" : " on a host thread");
++        if (t && t->ctx) {
++            uint64_t va = info ? uint64_t(reinterpret_cast<uintptr_t>(info->si_addr)) : 0;
++            uint64_t g = uint64_t(reinterpret_cast<uintptr_t>(kernel::g_base));
++            LOGE("  guest thread %X, guest address %08llX", t->id, (unsigned long long)(va - g));
++            kernel::LogGuestStack(*t->ctx, 256);
++        }
++        logx::Flush();
++    }
++    std::signal(sig, SIG_DFL);
++    raise(sig);
++}
++
++std::string FirstLineWith(const char* file, const char* key) {
++    std::ifstream f(file);
++    for (std::string line; std::getline(f, line);) {
++        if (line.rfind(key, 0) != 0) continue;
++        size_t at = line.find_first_of(":=");
++        if (at == std::string::npos) continue;
++        std::string v = line.substr(at + 1);
++        v.erase(0, v.find_first_not_of(" \t\""));
++        v.erase(v.find_last_not_of(" \t\"") + 1);
++        return v;
++    }
++    return {};
++}
++
++}  // namespace
++
++const std::vector<std::string>& ArgList() { return g_args; }
++
++std::filesystem::path ExeDir() {
++    static const std::filesystem::path dir = [] {
++        std::error_code ec;
++        std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
++        return ec ? std::filesystem::current_path() : self.parent_path();
++    }();
++    return dir;
++}
++
++std::wstring Argument(const wchar_t* name) {
++    std::string key = "--" + compat::Narrow(name);
++    for (size_t i = 1; i < g_args.size(); i++) {
++        if (g_args[i] == key && i + 1 < g_args.size()) return compat::Wide(g_args[i + 1]);
++        if (g_args[i].rfind(key + "=", 0) == 0) return compat::Wide(g_args[i].substr(key.size() + 1));
++    }
++    return {};
++}
++
++bool HasArgument(const wchar_t* name) {
++    std::string key = "--" + compat::Narrow(name);
++    return std::find(g_args.begin(), g_args.end(), key) != g_args.end();
++}
++
++std::filesystem::path DataDir() {
++    static const std::filesystem::path dir = [] {
++        std::string data = compat::Narrow(Argument(L"data"));
++        if (data.empty())
++            if (const char* env = std::getenv("RECOMPLAUNCHER_DATA")) data = env;
++        if (data.empty()) return ExeDir();
++        std::error_code ec;
++        std::filesystem::create_directories(data, ec);
++        return std::filesystem::path(data);
++    }();
++    return dir;
++}
++
++bool PrepareOnly() {
++    static const bool prepare = HasArgument(L"prepare");
++    return prepare;
++}
++
++std::string Utf8(const std::wstring& text) { return compat::Narrow(text); }
++
++void Say(const std::string& line) {
++    std::string text = line + "\n";
++    (void)!write(STDOUT_FILENO, text.data(), text.size());
++}
++
++int Instance() {
++    static const int n = std::max(0, std::min(8, std::atoi(compat::Narrow(Argument(L"instance")).c_str())));
++    return n;
++}
++
++void* Window() { return g_window; }
++
++std::recursive_mutex& UiLock() {
++    static std::recursive_mutex m;
++    return m;
++}
++
++void ApplyDisplay() {
++    std::thread([] { OnMainThread(ApplyNow); }).detach();  // any thread, the main one too
++}
++
++void OpenGameWindow(bool apply) {
++    OnMainThread([apply] {
++        if (apply) ApplyNow();
++        SDL_ShowWindow(g_window);
++        SDL_RaiseWindow(g_window);
++    });
++}
++
++bool OpenSplash() { return false; }
++void SplashFirstFrame() {}
++void CloseSplash() {}
++bool StartHandover() { return false; }
++bool HandingOver() { return false; }
++void FinishHandover() {}
++
++Mode DesktopMode() {
++    SDL_DisplayID display = g_window ? SDL_GetDisplayForWindow(g_window) : SDL_GetPrimaryDisplay();
++    if (const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(display))
++        return {uint32_t(float(m->w) * m->pixel_density), uint32_t(float(m->h) * m->pixel_density)};
++    return {1280, 720};
++}
++
++std::vector<Mode> DisplayModes() {
++    std::vector<Mode> out;
++    SDL_DisplayID display = g_window ? SDL_GetDisplayForWindow(g_window) : SDL_GetPrimaryDisplay();
++    int count = 0;
++    if (SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count)) {
++        for (int i = 0; i < count; i++) out.push_back({uint32_t(modes[i]->w), uint32_t(modes[i]->h)});
++        SDL_free(modes);
++    }
++    out.push_back(DesktopMode());
++    return out;
++}
++
++std::vector<const char*> VulkanInstanceExtensions() {
++    Uint32 count = 0;
++    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
++    return names ? std::vector<const char*>(names, names + count) : std::vector<const char*>{};
++}
++
++bool CreateVulkanSurface(void* instance, void* surface_out) {
++    if (SDL_Vulkan_CreateSurface(g_window, static_cast<VkInstance>(instance), nullptr, static_cast<VkSurfaceKHR*>(surface_out)))
++        return true;
++    LOGE("vulkan: %s", SDL_GetError());
++    return false;
++}
++
++// ImGui's platform side: the display's size and the frame's time; the events come from the main thread's loop
++void UiNewFrame() {
++    ImGuiIO& io = ImGui::GetIO();
++    int w = 0, h = 0;
++    SDL_GetWindowSizeInPixels(g_window, &w, &h);
++    io.DisplaySize = ImVec2(float(w), float(h));
++    static auto last = std::chrono::steady_clock::now();
++    auto now = std::chrono::steady_clock::now();
++    io.DeltaTime = std::max(std::chrono::duration<float>(now - last).count(), 1.0f / 1000);
++    last = now;
++}
++
++namespace {
++
++uint32_t RefreshRate() {
++    static std::atomic<uint32_t> rate{0};
++    static std::atomic<uint64_t> next{0};
++    if (uint64_t now = GetTickCount64(); now >= next) {
++        next = now + 1000;
++        const SDL_DisplayMode* m = g_window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window)) : nullptr;
++        rate = m && m->refresh_rate > 1 ? uint32_t(m->refresh_rate + 0.5f) : 0;
++    }
++    return rate;
++}
++
++std::atomic<uint32_t> g_title_rate{60};
++std::atomic<bool> g_title_free{false};
++
++}  // namespace
++
++void SetTitleInterval(uint32_t interval) {
++    uint32_t n = interval & 0xF;
++    uint32_t rate = interval == 0x80000000u ? 0 : 60 / std::max<uint32_t>(n, 1);
++    if (g_title_rate.exchange(rate) != rate) LOGR("Frame rate: the game asks for %u a second (interval %X)", rate, interval);
++}
++
++void FreeTitleRate() { g_title_free = true; }
++
++uint32_t TitleRate() { return g_title_free ? 0 : g_title_rate.load(); }
++
++namespace {
++
++// the freeze watchdog: when Pace has not run for kFreezeMs, where the guest threads are goes to the log, a few times
++// a run at most. Host threads are not walked on Linux.
++constexpr uint64_t kFreezeMs = 5000;
++constexpr int kFreezeReports = 3;
++std::atomic<uint64_t> g_last_frame{0};
++
++void FreezeWatch() {
++    int reports = 0;
++    bool frozen = false;
++    uint64_t seen = 0;
++    for (;;) {
++        Sleep(500);
++        uint64_t last = g_last_frame, now = GetTickCount64();
++        if (frozen && last != seen) {
++            LOGR("freeze: frames again after %.1f s", double(last - seen) / 1000.0);
++            frozen = false;
++        }
++        if (!frozen && now - last >= kFreezeMs && reports < kFreezeReports) {
++            frozen = true;
++            seen = last;
++            reports++;
++            LOGR("freeze: no frame for %.1f s; where the guest threads are follows", double(now - last) / 1000.0);
++            for (auto& t : kernel::Threads())
++                if (t->ctx) {
++                    LOGR("freeze: guest thread %X", t->id);
++                    kernel::LogGuestStack(*t->ctx, 96);
++                }
++            logx::Flush();
++        }
++    }
++}
++
++}  // namespace
++
++void Pace() {
++    using clock = std::chrono::steady_clock;
++    {
++        static const bool watching = [] {
++            g_last_frame = GetTickCount64();
++            if (!std::getenv("XBE_NO_FREEZE_WATCH")) std::thread(FreezeWatch).detach();
++            return true;
++        }();
++        (void)watching;
++        g_last_frame = GetTickCount64();
++        static double hold = std::getenv("XBE_TEST_FREEZE") ? std::atof(std::getenv("XBE_TEST_FREEZE")) : 0;
++        static const uint64_t began = GetTickCount64();
++        if (hold > 0 && GetTickCount64() - began > uint64_t(hold * 1000)) {
++            hold = 0;
++            Sleep(8000);
++        }
++    }
++    static clock::time_point next = clock::now();
++    uint32_t cap = Get().fps_cap;
++    if (cap == kFpsCapRefresh) cap = RefreshRate();
++    if (uint32_t title = TitleRate(); title && (!cap || cap > title)) cap = title;
++    if (diag::Perf()) {
++        static uint32_t count = 0;
++        static uint64_t since = GetTickCount64();
++        count++;
++        static clock::time_point last = clock::now();
++        static double longest = 0;
++        clock::time_point at = clock::now();
++        longest = std::max(longest, std::chrono::duration<double, std::milli>(at - last).count());
++        last = at;
++        if (uint64_t t = GetTickCount64(); t - since >= 1000) {
++            LOGI("pace: %u swaps in the last second, cap %u, longest frame %.1f ms", count, cap, longest);
++            longest = 0;
++            count = 0;
++            since = t;
++        }
++    }
++    auto now = clock::now();
++    if (!cap) {
++        next = now;
++        return;
++    }
++    auto period = std::chrono::nanoseconds(1000000000ull / cap);
++    next += period;
++    if (next < now - period) next = now;
++    while (clock::now() + std::chrono::milliseconds(2) < next) Sleep(1);
++    while (clock::now() < next) std::this_thread::yield();
++}
++
++void LogSystem() {
++    std::time_t now = std::time(nullptr);
++    char date[32] = {};
++    std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
++    LOGR("%s (%s), %s", compat::Narrow(kGame.title).c_str(), IMAGE_XBE, date);
++    LOGR("Path: %s", ExeDir().c_str());
++    utsname un{};
++    uname(&un);
++    std::string os = FirstLineWith("/etc/os-release", "PRETTY_NAME");
++    LOGR("OS: %s, Linux %s", os.empty() ? "Linux" : os.c_str(), un.release);
++    std::string cpu = FirstLineWith("/proc/cpuinfo", "model name");
++    LOGR("CPU: %s (%u threads)", cpu.empty() ? "unknown" : cpu.c_str(), std::thread::hardware_concurrency());
++    struct sysinfo si {};
++    sysinfo(&si);
++    LOGR("RAM: %.1f GB", double(si.totalram) * si.mem_unit / 1073741824.0);
++    const char* session = std::getenv("XDG_SESSION_TYPE");
++    LOGR("Display: %s", session ? session : "unknown");
++    LogSettings();
++}
++
++}  // namespace app
++
++// what the shared code asks of the window (core/linux_compat.h)
++HMONITOR MonitorFromWindow(HWND, int) {
++    SDL_Window* w = app::g_window;
++    return reinterpret_cast<HMONITOR>(uintptr_t(w ? SDL_GetDisplayForWindow(w) : 0));
++}
++
++bool GetClientRect(HWND, RECT* out) {
++    int w = 0, h = 0;
++    if (!app::g_window || !SDL_GetWindowSizeInPixels(app::g_window, &w, &h)) return false;
++    // a minimized window has no picture to make
++    if (SDL_GetWindowFlags(app::g_window) & SDL_WINDOW_MINIMIZED) w = h = 0;
++    *out = {0, 0, w, h};
++    return true;
++}
++
++short GetAsyncKeyState(int key) {
++    if (key == VK_SHIFT) return short((app::g_keys[VK_LSHIFT] | app::g_keys[VK_RSHIFT]) ? 0x8000 : 0);
++    if (key == VK_CONTROL) return short((app::g_keys[VK_LCONTROL] | app::g_keys[VK_RCONTROL]) ? 0x8000 : 0);
++    return short(key > 0 && key < 256 && app::g_keys[key] ? 0x8000 : 0);
++}
++
++HWND GetForegroundWindow() { return app::g_focused ? app::g_window : nullptr; }
++
++bool PostMessageW(HWND, uint32_t msg, uintptr_t, intptr_t) {
++    if (msg != WM_CLOSE) return false;
++    app::g_quit = true;
++    return true;
++}
++
++int MessageBoxW(void*, const wchar_t* text, const wchar_t* title, unsigned flags) {
++    std::string t = compat::Narrow(text), head = compat::Narrow(title ? title : L"");
++    LOGR("%s: %s", head.c_str(), t.c_str());
++    logx::Flush();
++    std::fprintf(stderr, "%s: %s\n", head.c_str(), t.c_str());
++    SDL_MessageBoxFlags kind = (flags & 0xF0) == MB_ICONERROR     ? SDL_MESSAGEBOX_ERROR
++                               : (flags & 0xF0) == MB_ICONWARNING ? SDL_MESSAGEBOX_WARNING
++                                                                  : SDL_MESSAGEBOX_INFORMATION;
++    if (!SDL_WasInit(SDL_INIT_VIDEO)) return (flags & MB_YESNO) ? IDNO : IDOK;
++    if (flags & MB_YESNO) {
++        const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, IDNO, "No"},
++                                                    {(flags & MB_DEFBUTTON2) ? 0u : Uint32(SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT), IDYES, "Yes"}};
++        SDL_MessageBoxData box{kind, nullptr, head.c_str(), t.c_str(), 2, buttons, nullptr};
++        int pressed = IDNO;
++        if (!SDL_ShowMessageBox(&box, &pressed)) return IDNO;
++        return pressed;
++    }
++    SDL_ShowSimpleMessageBox(kind, head.c_str(), t.c_str(), nullptr);
++    return IDOK;
++}
++
++int main(int argc, char** argv) {
++    using namespace app;
++    std::setlocale(LC_CTYPE, "");  // wide text in the log's lines
++    g_args.assign(argv, argv + argc);
++    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) {
++        struct sigaction sa {};
++        sa.sa_sigaction = OnCrash;
++        sa.sa_flags = SA_SIGINFO | SA_NODEFER;
++        sigaction(sig, &sa, nullptr);
++    }
++    bool relaunched = HasArgument(L"relaunched");
++    std::string log = kGame.log;
++    if (Instance() > 1) log += "-" + std::to_string(Instance());
++    logx::Init((DataDir() / "logs").string(), log, relaunched);
++    Load();
++    if (kGame.init) kGame.init();
++    if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
++    else LogSystem();
++
++    // a --prepare run needs no display
++    bool video = SDL_Init(SDL_INIT_VIDEO);
++    if (!video && !PrepareOnly()) {
++        LOGE("SDL could not open a display: %s", SDL_GetError());
++        std::fprintf(stderr, "No display: %s\n", SDL_GetError());
++        return 1;
++    }
++
++    GameFiles game;
++    if (!FindGame(game)) return 1;
++    if (!PrepareGameCode(game)) return 1;
++    if (PrepareOnly()) return logx::Flush(), 0;
++
++    g_call_event = SDL_RegisterEvents(1);
++    std::string title = compat::Narrow(kGame.title);
++    if (Instance()) title += " [" + std::to_string(Instance()) + "]";
++    g_window = SDL_CreateWindow(title.c_str(), 1280, 720,
++                                SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++    if (!g_window) {
++        LOGE("no window: %s", SDL_GetError());
++        MessageBoxW(nullptr, L"The game window could not be opened. Vulkan may be missing: see the log in the logs folder.",
++                    kGame.short_title, MB_ICONERROR);
++        return 1;
++    }
++    ApplyNow();
++    SDL_ShowWindow(g_window);
++    SDL_StartTextInput(g_window);  // the menu's text fields
++
++    IMGUI_CHECKVERSION();
++    ImGui::CreateContext();
++    ImGuiIO& io = ImGui::GetIO();
++    io.IniFilename = nullptr;
++    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
++    io.BackendPlatformName = "sdl3";
++
++    input::Init();
++    if (kGame.window) kGame.window(g_window);
++    std::string hdd = Instance() > 1 ? "hdd" + std::to_string(Instance()) : "hdd";
++    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (DataDir() / hdd).string())) {
++        MessageBoxW(g_window, L"The game failed to start, see the log in the logs folder.", kGame.short_title, MB_ICONERROR);
++        return 1;
++    }
++
++    // the window's and the keyboard's events; the controllers' stay in the queue for core/input.cpp
++    while (!g_quit) {
++        SDL_PumpEvents();
++        SDL_Event e;
++        bool any = false;
++        for (;;) {
++            int got = SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_JOYSTICK_AXIS_MOTION - 1);
++            if (got != 1) got = SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FINGER_DOWN, SDL_EVENT_LAST);
++            if (got != 1) break;
++            any = true;
++            if (e.type == g_call_event) {
++                RunCall(e.user.data1);
++                continue;
++            }
++            std::lock_guard lock(UiLock());
++            switch (e.type) {
++                case SDL_EVENT_QUIT:
++                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
++                    LOGI("window: asked to close (event %X)", e.type);
++                    g_quit = true;
++                    break;
++                case SDL_EVENT_WINDOW_FOCUS_GAINED:
++                    LOGI("window: has the keyboard");
++                    g_focused = true;
++                    io.AddFocusEvent(true);
++                    break;
++                case SDL_EVENT_WINDOW_FOCUS_LOST:
++                    LOGI("window: lost the keyboard");
++                    g_focused = false;
++                    for (auto& k : g_keys) k = 0;
++                    io.AddFocusEvent(false);
++                    break;
++                case SDL_EVENT_MOUSE_MOTION: {
++                    float s = PixelScale();
++                    io.AddMousePosEvent(e.motion.x * s, e.motion.y * s);
++                    break;
++                }
++                case SDL_EVENT_MOUSE_BUTTON_DOWN:
++                case SDL_EVENT_MOUSE_BUTTON_UP: {
++                    int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : 2;
++                    io.AddMouseButtonEvent(b, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
++                    break;
++                }
++                case SDL_EVENT_MOUSE_WHEEL: io.AddMouseWheelEvent(e.wheel.x, e.wheel.y); break;
++                case SDL_EVENT_TEXT_INPUT: io.AddInputCharactersUTF8(e.text.text); break;
++                case SDL_EVENT_KEY_DOWN:
++                case SDL_EVENT_KEY_UP: {
++                    bool down = e.type == SDL_EVENT_KEY_DOWN;
++                    if (ImGuiKey k = UiKey(e.key.scancode); k != ImGuiKey_None) io.AddKeyEvent(k, down);
++                    io.AddKeyEvent(ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0);
++                    io.AddKeyEvent(ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0);
++                    int vk = KeyCode(e.key.scancode);
++                    if (!vk) break;
++                    g_keys[vk] = down;
++                    if (!down) break;
++                    intptr_t result = 0;
++                    if (kGame.message && kGame.message(g_window, WM_KEYDOWN, uintptr_t(vk), e.key.repeat ? 1 << 30 : 0, &result))
++                        break;
++                    if (vk == VK_F3 && !e.key.repeat) DumpThreads();
++                    break;
++                }
++                default: break;
++            }
++        }
++        if (!any) SDL_Delay(2);
++    }
++    logx::Flush();
++    kernel::Shutdown(0);
++}
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..4096a1c 100644
+index fef8136..4c0df17 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
-@@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
+@@ -1,4 +1,5 @@
+ // the settings file beside the exe
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -6,6 +7,9 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include "core/linux_compat.h"  // POP3 port patch (Linux)
++#endif
+ 
+ #include <algorithm>
+ #include <fstream>
+@@ -37,14 +41,18 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
      return fallback;
  }
  
@@ -524,7 +1537,18 @@ index fef8136..4096a1c 100644
  
  }  // namespace
  
-@@ -74,6 +74,14 @@ void Load() {
+ // Wine and Proton run Vulkan natively and Direct3D through a translation layer
+ Renderer DefaultRenderer() {
++#ifndef _WIN32
++    return Renderer::Vulkan;  // POP3 port patch (Linux): the one renderer there
++#else
+     if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return Renderer::Vulkan;
+     return gpu::D3D12Supported() ? Renderer::D3D12 : Renderer::D3D11;
++#endif
+ }
+ 
+ Settings& Get() {
+@@ -74,6 +82,14 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
      s.join_ip = t["join_ip"].value_or(s.join_ip);
@@ -539,7 +1563,7 @@ index fef8136..4096a1c 100644
      s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
      for (const Option& o : kGame.options) {
          if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
-@@ -99,6 +107,14 @@ toml::table Table() {
+@@ -99,6 +115,14 @@ toml::table Table() {
                    {"dump_textures", s.dump_textures},
                    {"texture_dump_format", int64_t(s.texture_dump_format)},
                    {"join_ip", s.join_ip},
@@ -554,7 +1578,39 @@ index fef8136..4096a1c 100644
                    {"audio_output", int64_t(s.audio_output)}};
      for (const Option& o : kGame.options) {
          if (o.flag) t.insert(o.key, *o.flag);
-@@ -170,6 +186,9 @@ Mode CachedOutput() {
+@@ -117,7 +141,12 @@ void Save() {
+     std::ofstream f(tmp);
+     f << Table() << "\n";
+     f.close();
++#ifdef _WIN32
+     if (f) MoveFileExW(tmp.c_str(), File().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
++#else
++    std::error_code ec;
++    if (f) std::filesystem::rename(tmp, File(), ec);
++#endif
+ }
+ 
+ void LogSettings() {
+@@ -129,6 +158,10 @@ void LogSettings() {
+         if (!line.empty()) LOGR("  %s", line.c_str());
+ }
+ 
++#ifndef _WIN32
++Mode DesktopMode();  // app/main_linux.cpp
++Mode Desktop() { return DesktopMode(); }
++#else
+ Mode Desktop() {
+     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
+     MONITORINFOEXW mi{};
+@@ -139,6 +172,7 @@ Mode Desktop() {
+         return {dm.dmPelsWidth, dm.dmPelsHeight};
+     return {uint32_t(GetSystemMetrics(SM_CXSCREEN)), uint32_t(GetSystemMetrics(SM_CYSCREEN))};
+ }
++#endif
+ 
+ Mode Output() {
+     const Settings& s = Get();
+@@ -170,6 +204,9 @@ Mode CachedOutput() {
  
  // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
  bool Widescreen() {
@@ -564,6 +1620,209 @@ index fef8136..4096a1c 100644
      Mode m = CachedOutput();
      return m.width * 2 >= m.height * 3;  // 3:2 or wider
  }
+diff --git a/runtime/audio/sdl_audio_linux.cpp b/runtime/audio/sdl_audio_linux.cpp
+new file mode 100644
+index 0000000..679345e
+--- /dev/null
++++ b/runtime/audio/sdl_audio_linux.cpp
+@@ -0,0 +1,96 @@
++// POP3 port patch (Linux): the audio output through SDL, in place of XAudio2. SDL's stream asks for frames from its
++// own thread; the mix is rendered in the console's six bins and folded to what the device plays.
++#include <SDL3/SDL.h>
++
++#include <atomic>
++#include <mutex>
++#include <vector>
++
++#include "audio/audio.h"
++#include "core/log.h"
++
++namespace audio {
++
++namespace {
++
++// the console's stereo downmix in the DOLBY image: centre and back pair at -3 dB, no sub
++constexpr float kCentreFold = 0.707f;
++constexpr float kBackFold = 0.707f;
++
++std::atomic<bool> g_surround{false};
++std::atomic<bool> g_mono{false};
++std::atomic<uint32_t> g_mode{kOutputAuto};
++std::function<void(float* out, uint32_t frames)> g_render;
++SDL_AudioStream* g_stream = nullptr;
++int g_device_channels = 2;
++std::mutex g_open_lock;
++
++void SDLCALL Feed(void*, SDL_AudioStream* stream, int additional, int) {
++    static std::vector<float> bins, out;
++    const bool surround = g_surround;
++    const int channels = surround ? int(kChannels) : 2;
++    uint32_t frames = uint32_t(additional) / (sizeof(float) * uint32_t(channels));
++    if (!frames) return;
++    bins.resize(size_t(frames) * kChannels);
++    g_render(bins.data(), frames);
++    if (surround) {
++        SDL_PutAudioStreamData(stream, bins.data(), int(bins.size() * sizeof(float)));
++        return;
++    }
++    out.resize(size_t(frames) * 2);
++    const bool mono = g_mono;
++    for (uint32_t i = 0; i < frames; i++) {
++        const float* b = &bins[size_t(i) * kChannels];
++        float left = b[0] + kCentreFold * b[2] + kBackFold * b[4];
++        float right = b[1] + kCentreFold * b[2] + kBackFold * b[5];
++        if (mono) left = right = (left + right) * 0.5f;
++        out[size_t(i) * 2] = left;
++        out[size_t(i) * 2 + 1] = right;
++    }
++    SDL_PutAudioStreamData(stream, out.data(), int(out.size() * sizeof(float)));
++}
++
++// the stream's format follows the mode: six channels when the mix is 5.1, else two
++void Open() {
++    std::lock_guard<std::mutex> lock(g_open_lock);
++    if (g_stream) {
++        SDL_DestroyAudioStream(g_stream);
++        g_stream = nullptr;
++    }
++    uint32_t mode = g_mode;
++    g_surround = mode == kOutputSurround || (mode == kOutputAuto && g_device_channels >= int(kChannels));
++    g_mono = mode == kOutputMono;
++    SDL_AudioSpec spec{SDL_AUDIO_F32, g_surround ? int(kChannels) : 2, int(kRate)};
++    g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Feed, nullptr);
++    if (!g_stream) {
++        LOGE("audio: no output device: %s", SDL_GetError());
++        return;
++    }
++    SDL_ResumeAudioStreamDevice(g_stream);
++    LOGR("audio: %s output, %d device channels", g_surround ? "5.1" : g_mono ? "mono" : "stereo", g_device_channels);
++}
++
++}  // namespace
++
++void StartOutput(std::function<void(float* out, uint32_t frames)> render) {
++    g_render = std::move(render);
++    // 10 ms blocks, as the Windows output plays
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
++    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
++        LOGE("audio: SDL audio failed to start: %s", SDL_GetError());
++        return;
++    }
++    SDL_AudioSpec device{};
++    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr)) g_device_channels = device.channels;
++    Open();
++}
++
++bool IsSurround() { return g_surround; }
++bool IsMono() { return g_mono; }
++
++void SetOutputMode(uint32_t mode) {
++    if (g_mode.exchange(mode) == mode) return;
++    if (g_render) Open();
++}
++
++}  // namespace audio
+diff --git a/runtime/core/diag.h b/runtime/core/diag.h
+index aa809ef..420d101 100644
+--- a/runtime/core/diag.h
++++ b/runtime/core/diag.h
+@@ -2,6 +2,8 @@
+ #include <cstdlib>
+ #include <filesystem>
+ 
++#include "core/linux_compat.h"
++
+ // diagnostics switched on by environment variables, read once
+ namespace diag {
+ 
+diff --git a/runtime/core/input.cpp b/runtime/core/input.cpp
+index bb7f3a9..db9e0c7 100644
+--- a/runtime/core/input.cpp
++++ b/runtime/core/input.cpp
+@@ -45,9 +45,15 @@ void UpdatePads() {
+     uint64_t now = SDL_GetTicks();
+     if (!g_sdl || now == last) return;
+     last = now;
+-    SDL_PumpEvents();
+     SDL_Event e;
++#ifdef _WIN32
++    SDL_PumpEvents();
+     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
++#else
++    // POP3 port patch (Linux): the window is SDL's too. Its thread pumps the events and takes the window's and the
++    // keyboard's (app/main_linux.cpp); the controllers' are left in the queue for this.
++    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_FINGER_DOWN - 1) == 1) {
++#endif
+         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
+         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
+     }
+diff --git a/runtime/core/linux_compat.h b/runtime/core/linux_compat.h
+new file mode 100644
+index 0000000..c5f8167
+--- /dev/null
++++ b/runtime/core/linux_compat.h
+@@ -0,0 +1,61 @@
++// POP3 port patch (Linux): the few Windows calls the shared code makes, so it reads the same on both systems. Only
++// included where windows.h is on Windows.
++#pragma once
++#ifndef _WIN32
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <thread>
++
++constexpr unsigned MB_ICONERROR = 0x10, MB_ICONWARNING = 0x30, MB_YESNO = 0x4, MB_DEFBUTTON2 = 0x100, MB_TOPMOST = 0x40000,
++                   MB_OK = 0, MB_ICONINFORMATION = 0x40;
++constexpr int IDYES = 6, IDNO = 7, IDOK = 1;
++constexpr int MAX_PATH = 4096;
++
++using HWND = void*;
++using HMONITOR = void*;
++using LONG = long;
++struct RECT {
++    LONG left, top, right, bottom;
++};
++constexpr int MONITOR_DEFAULTTOPRIMARY = 1, MONITOR_DEFAULTTONEAREST = 2;
++// one display is told apart from another by SDL's id for the window's (app/main_linux.cpp)
++HMONITOR MonitorFromWindow(HWND window, int flags);
++// the window's drawable size in pixels
++bool GetClientRect(HWND window, RECT* out);
++
++// app/main_linux.cpp: a message box through SDL; without a display the text goes to the log and standard error, and
++// a yes or no question is answered no
++int MessageBoxW(void* owner, const wchar_t* text, const wchar_t* title, unsigned flags);
++
++namespace compat {
++std::wstring Wide(const std::string& utf8);  // app/main_linux.cpp
++std::string Narrow(const std::wstring& text);
++}  // namespace compat
++
++// the keyboard and the window messages the game's own code asks about (src/common): app/main_linux.cpp keeps the
++// keys' state from SDL's events under their Windows key codes, and sends GameInfo::message a WM_KEYDOWN for each
++// key press, bit 30 of lp set on a repeat
++constexpr uint32_t WM_CLOSE = 0x10, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101;
++constexpr int VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_ESCAPE = 0x1B,
++              VK_SPACE = 0x20, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_F1 = 0x70, VK_F2 = 0x71,
++              VK_F3 = 0x72, VK_F4 = 0x73, VK_F5 = 0x74, VK_F11 = 0x7A, VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1,
++              VK_LCONTROL = 0xA2, VK_RCONTROL = 0xA3;
++short GetAsyncKeyState(int key);  // 0x8000 while held
++HWND GetForegroundWindow();       // the game window while it has the keyboard, else null
++bool PostMessageW(HWND window, uint32_t msg, uintptr_t wp, intptr_t lp);  // WM_CLOSE alone: closes the game
++
++inline int _fseeki64(FILE* f, int64_t at, int whence) { return fseeko(f, off_t(at), whence); }
++inline int64_t _ftelli64(FILE* f) { return int64_t(ftello(f)); }
++
++// an environment variable as wide text, kept for the process's life as _wgetenv's result is
++const wchar_t* _wgetenv(const wchar_t* name);
++
++inline uint64_t GetTickCount64() {
++    using namespace std::chrono;
++    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
++}
++inline void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
++#endif
 diff --git a/runtime/core/log.cpp b/runtime/core/log.cpp
 index 7e6507d..840ac10 100644
 --- a/runtime/core/log.cpp
@@ -588,6 +1847,109 @@ index 7e6507d..840ac10 100644
      }
      std::fwrite(line, 1, size_t(n), stderr);
  }
+diff --git a/runtime/cpu/dispatch.cpp b/runtime/cpu/dispatch.cpp
+index f3b4dfe..af6b88a 100644
+--- a/runtime/cpu/dispatch.cpp
++++ b/runtime/cpu/dispatch.cpp
+@@ -1,3 +1,4 @@
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -5,6 +6,10 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else  // POP3 port patch (Linux)
++#include <dlfcn.h>
++#include <csignal>
++#endif
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -20,6 +25,7 @@
+ #include "kernel/kernel.h"
+ #include "xdk/hle.h"
+ 
++#ifdef _WIN32
+ #include <intrin.h>
+ 
+ // the C runtime functions the game code DLL calls, passed on to the DLLs that have them
+@@ -40,6 +46,7 @@
+ #pragma comment(linker, "/EXPORT:exp2=ucrtbase.exp2")
+ #pragma comment(linker, "/EXPORT:ldexp=ucrtbase.ldexp")
+ #pragma comment(linker, "/EXPORT:frexp=ucrtbase.frexp")
++#endif
+ 
+ namespace {
+ 
+@@ -66,9 +73,36 @@ constexpr uint32_t kKernelThunkBase = 0xFE000000;
+ namespace dispatch {
+ 
+ // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
++#ifndef _WIN32
++// POP3 port patch (Linux): the code's shared object. It takes the runtime and the overrides from the executable,
++// which exports all it has; what the executable calls in it is found here by name (host_imports.cpp).
++static void* g_code = nullptr;
++static void* GetProcAddress(void* m, const char* name) { return dlsym(m, name); }
++using HMODULE = void*;
++
++X86Func* Import(const char* name) {
++    void* f = g_code ? dlsym(g_code, name) : nullptr;
++    if (!f) {
++        LOGE("dispatch: the game code has no %s", name);
++        logx::Flush();
++        std::abort();
++    }
++    return reinterpret_cast<X86Func*>(f);
++}
++#endif
++
+ bool Load(const std::filesystem::path& dll) {
++#ifdef _WIN32
+     HMODULE m = LoadLibraryW(dll.c_str());
+     if (!m) return false;
++#else
++    HMODULE m = dlopen(dll.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!m) {
++        LOGE("dispatch: %s", dlerror());
++        return false;
++    }
++    g_code = m;
++#endif
+     g_mappings = reinterpret_cast<const X86FuncMapping*>(GetProcAddress(m, "X86FuncMappings"));
+     g_continuations = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86Continuations"));
+     auto* lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86CodeBase"));
+@@ -235,7 +269,9 @@ void x86_trap(X86Context& ctx, uint32_t va, const char* what) {
+     LOGE("guest trap at %08X: %s", va, what);
+     kernel::LogGuestStack(ctx, 64);
+     logx::Flush();
++#ifdef _WIN32
+     __debugbreak();
++#endif
+     std::abort();
+ }
+ 
+diff --git a/runtime/cpu/x86_ops.h b/runtime/cpu/x86_ops.h
+index 2f19baa..d3a297f 100644
+--- a/runtime/cpu/x86_ops.h
++++ b/runtime/cpu/x86_ops.h
+@@ -23,7 +23,14 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
+ 
+ // The recompiled code is built on the player's PC into a DLL beside the executable (app/game_code.cpp). The executable
+ // exports the runtime and its overrides, which the DLL imports; a function with no override links to its body.
+-#ifdef X86_GAME_CODE
++#ifndef _WIN32
++// POP3 port patch (Linux): the code is a shared object the executable opens. A function's own name is a weak alias of
++// its body there, and the executable's definition of that name (an override), found first, takes its place.
++#define X86_HOST_API __attribute__((visibility("default")))
++#define X86_HOST_EXPORT __attribute__((visibility("default")))
++#define X86_WEAK_FUNC(name, impl) \
++    extern "C" void name(X86Context& __restrict ctx, uint8_t* base) __attribute__((weak, alias(#impl)));
++#elif defined(X86_GAME_CODE)
+ #define X86_HOST_API __declspec(dllimport)
+ #define X86_HOST_EXPORT
+ #define X86_WEAK_FUNC(name, impl) __pragma(comment(linker, "/alternatename:" #name "=" #impl))
 diff --git a/runtime/gpu/backend.h b/runtime/gpu/backend.h
 index f09a483..a428659 100644
 --- a/runtime/gpu/backend.h
@@ -603,10 +1965,25 @@ index f09a483..a428659 100644
 +
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..2851149 100644
+index 88d8079..fa4f41e 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
-@@ -72,6 +72,20 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
+@@ -1,11 +1,14 @@
+ #include "gpu/backend_common.h"
+ 
++#ifdef _WIN32
+ #include <d3d12.h>
+ #include <wrl/client.h>
++#endif
+ 
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
++#include <ctime>
+ #include <cwchar>
+ #include <vector>
+ 
+@@ -72,6 +75,20 @@ constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wi
  void FillTexelConstants(int i, const TextureDesc& d, const StageInfo& stages, DrawConstants& c) {
      c.texsize[i][0] = float(d.width);
      c.texsize[i][1] = float(d.height);
@@ -627,7 +2004,7 @@ index 88d8079..2851149 100644
      if (!stages.rt[i]) return;
      float k = stages.k[i];
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
-@@ -733,6 +747,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -733,6 +750,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
          for (uint32_t k = 0; k < n * 4; k++) fprintf(cap.file, " %g", a.vertices[v * n * 4 + k]);
          fprintf(cap.file, " ]");
      }
@@ -644,16 +2021,27 @@ index 88d8079..2851149 100644
      for (int r = 0; r < kVsConstants; r++) {
          const auto& v = s.vsc[r];
          if (v[0] || v[1] || v[2] || v[3]) {
-@@ -765,7 +789,7 @@ void StartCapture(CaptureLog& cap) {
-     char stamp[32];
+@@ -760,12 +787,17 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
+ }  // namespace
+ 
+ void StartCapture(CaptureLog& cap) {
++    char stamp[32];
++#ifdef _WIN32
+     SYSTEMTIME tm;
+     GetLocalTime(&tm);
+-    char stamp[32];
      snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
++#else
++    time_t now = time(nullptr);
++    strftime(stamp, sizeof(stamp), "%H%M%S", localtime(&now));  // POP3 port patch (Linux)
++#endif
      std::error_code ec;
 -    cap.dir = std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
 +    cap.dir = std::filesystem::weakly_canonical(app::DataDir() / diag::CaptureDir() / stamp, ec);
      std::filesystem::create_directories(cap.dir, ec);
      cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
      cap.i = cap.rt = 0;
-@@ -780,6 +804,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
+@@ -780,6 +812,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
              cap.i++, s.rt.data, d.ds, d.prim, d.count, s.vs_handle, s.ps ? s.ps->handle : 0, k.blend, k.src, k.dst,
              k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2],
              c.pc[0][3]);
@@ -665,11 +2053,55 @@ index 88d8079..2851149 100644
  }
  
  // small draws: their inputs and constants; then ends the draw's line
+@@ -813,8 +850,17 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+     fclose(f);
+ }
+ 
++#ifdef _WIN32
+ app::Renderer Renderer(app::Renderer setting) { return g_extension ? app::Renderer::D3D12 : setting; }
+-
++#else
++app::Renderer Renderer(app::Renderer) { return app::Renderer::Vulkan; }
++#endif
++
++#ifndef _WIN32
++// POP3 port patch (Linux): Vulkan is the one renderer
++std::unique_ptr<Backend> CreateRenderer(app::Renderer) { return CreateVulkanBackend(); }
++bool D3D12Supported() { return false; }
++#else
+ std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
+     switch (Renderer(setting)) {
+         case app::Renderer::D3D11: return CreateD3D11Backend();
+@@ -884,5 +930,6 @@ float SdrWhiteNits(HMONITOR mon) {
+     }
+     return kDefaultPaperNits;
+ }
++#endif
+ 
+ }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
-index 0186e49..77ed9d2 100644
+index 0186e49..342014f 100644
 --- a/runtime/gpu/backend_common.h
 +++ b/runtime/gpu/backend_common.h
-@@ -168,6 +168,9 @@ struct StageInfo {
+@@ -1,6 +1,7 @@
+ #pragma once
+ // What the Direct3D backends share: formats and sizes, guest state read into draw constants and pipeline keys,
+ // target bookkeeping, the perf diagnostic
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -10,6 +11,9 @@
+ #include <windows.h>
+ #include <d3dcommon.h>
+ #include <dxgi1_6.h>
++#else
++#include "gpu/linux_types.h"  // POP3 port patch (Linux)
++#endif
+ 
+ #include <chrono>
+ #include <cstdint>
+@@ -168,6 +172,9 @@ struct StageInfo {
      bool rt[4] = {};            // stage samples a render target
      float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
      float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
@@ -679,6 +2111,17 @@ index 0186e49..77ed9d2 100644
  };
  
  // a smaller depth surface's console size, above the address bits
+@@ -307,8 +314,10 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+ // BGRA rows w x h as name.bmp
+ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h);
+ 
++#ifdef _WIN32
+ // the output showing monitor mon, false when no adapter has it; Windows' SDR brightness there in nits
+ bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc);
+ float SdrWhiteNits(HMONITOR mon);
++#endif
+ 
+ }  // namespace gpu
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
 index 7945608..8e6f607 100644
 --- a/runtime/gpu/d3d12.cpp
@@ -1637,10 +3080,17 @@ index 7945608..8e6f607 100644
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
 diff --git a/runtime/gpu/ext.h b/runtime/gpu/ext.h
-index c813135..26dae41 100644
+index c813135..44ac3bd 100644
 --- a/runtime/gpu/ext.h
 +++ b/runtime/gpu/ext.h
-@@ -28,6 +28,7 @@ struct Target : TargetBase {
+@@ -1,5 +1,6 @@
+ #pragma once
+ // A game's additions to the D3D12 renderer: hooks at fixed points of the console path, none of which run without one
++#ifdef _WIN32  // POP3 port patch (Linux): the Vulkan renderer has no extensions
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -28,6 +29,7 @@ struct Target : TargetBase {
      D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
      Microsoft::WRL::ComPtr<ID3D12Resource> fb;  // copy read by draws that sample the target they render to
      D3D12_RESOURCE_STATES fb_state = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -1648,6 +3098,190 @@ index c813135..26dae41 100644
  };
  
  // what the renderer lends an extension, on the render thread
+@@ -90,3 +92,4 @@ inline void SetExtension(std::unique_ptr<Extension> e) {
+ }
+ 
+ }  // namespace gpu
++#endif
+diff --git a/runtime/gpu/linux_types.h b/runtime/gpu/linux_types.h
+new file mode 100644
+index 0000000..6b1149f
+--- /dev/null
++++ b/runtime/gpu/linux_types.h
+@@ -0,0 +1,134 @@
++// POP3 port patch (Linux): the few Windows types the renderer's shared code is written with, so the Vulkan renderer
++// builds unchanged there. Formats are named by DXGI_FORMAT everywhere (the header alone, from Microsoft's
++// DirectX-Headers); a compiled shader is an ID3DBlob held by a ComPtr.
++#pragma once
++#ifndef _WIN32
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cwchar>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include <dxgiformat.h>
++
++#include "core/linux_compat.h"
++
++using HRESULT = int32_t;
++using UINT = uint32_t;
++using DWORD = uint32_t;
++using BOOL = int;
++using BYTE = uint8_t;
++using ULONG = uint32_t;
++using SIZE_T = size_t;
++enum D3D_PRIMITIVE_TOPOLOGY {
++    D3D_PRIMITIVE_TOPOLOGY_UNDEFINED = 0,
++    D3D_PRIMITIVE_TOPOLOGY_POINTLIST = 1,
++    D3D_PRIMITIVE_TOPOLOGY_LINELIST = 2,
++    D3D_PRIMITIVE_TOPOLOGY_LINESTRIP = 3,
++    D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4,
++    D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP = 5,
++};
++constexpr HRESULT S_OK = 0, E_FAIL = HRESULT(0x80004005);
++inline bool SUCCEEDED(HRESULT hr) { return hr >= 0; }
++inline bool FAILED(HRESULT hr) { return hr < 0; }
++
++struct ID3DBlob {
++    virtual ULONG AddRef() = 0;
++    virtual ULONG Release() = 0;
++    virtual void* GetBufferPointer() = 0;
++    virtual SIZE_T GetBufferSize() = 0;
++
++protected:
++    virtual ~ID3DBlob() = default;
++};
++
++namespace gpu {
++// a blob over bytes; counted with interlocking, unlike the Windows one
++class VectorBlob final : public ID3DBlob {
++public:
++    explicit VectorBlob(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
++    ULONG AddRef() override { return ++refs_; }
++    ULONG Release() override {
++        ULONG n = --refs_;
++        if (!n) delete this;
++        return n;
++    }
++    void* GetBufferPointer() override { return bytes_.data(); }
++    SIZE_T GetBufferSize() override { return bytes_.size(); }
++
++private:
++    std::atomic<ULONG> refs_{1};
++    std::vector<uint8_t> bytes_;
++};
++}  // namespace gpu
++
++namespace Microsoft::WRL {
++template <typename T>
++class ComPtr {
++public:
++    ComPtr() = default;
++    ComPtr(std::nullptr_t) {}
++    ComPtr(T* p) : p_(p) {
++        if (p_) p_->AddRef();
++    }
++    ComPtr(const ComPtr& o) : p_(o.p_) {
++        if (p_) p_->AddRef();
++    }
++    ComPtr(ComPtr&& o) noexcept : p_(o.p_) { o.p_ = nullptr; }
++    ~ComPtr() { Reset(); }
++    ComPtr& operator=(const ComPtr& o) {
++        if (o.p_) o.p_->AddRef();
++        Reset();
++        p_ = o.p_;
++        return *this;
++    }
++    ComPtr& operator=(ComPtr&& o) noexcept {
++        if (this != &o) {
++            Reset();
++            p_ = o.p_;
++            o.p_ = nullptr;
++        }
++        return *this;
++    }
++    ComPtr& operator=(std::nullptr_t) {
++        Reset();
++        return *this;
++    }
++    T* Get() const { return p_; }
++    T* operator->() const { return p_; }
++    explicit operator bool() const { return p_ != nullptr; }
++    void Reset() {
++        if (p_) p_->Release();
++        p_ = nullptr;
++    }
++    void Attach(T* p) {
++        Reset();
++        p_ = p;
++    }
++    T* Detach() {
++        T* p = p_;
++        p_ = nullptr;
++        return p;
++    }
++    T** GetAddressOf() { return &p_; }
++    T** ReleaseAndGetAddressOf() {
++        Reset();
++        return &p_;
++    }
++    T** operator&() { return ReleaseAndGetAddressOf(); }
++
++private:
++    T* p_ = nullptr;
++};
++}  // namespace Microsoft::WRL
++
++// files are opened with wide modes in the shared code
++inline FILE* _wfopen(const char* path, const wchar_t* mode) {
++    char m[8] = {};
++    for (int i = 0; i < 7 && mode[i]; i++) m[i] = char(mode[i]);
++    return std::fopen(path, m);
++}
++#endif
+diff --git a/runtime/gpu/render_thread.cpp b/runtime/gpu/render_thread.cpp
+index d06532d..9aadbbc 100644
+--- a/runtime/gpu/render_thread.cpp
++++ b/runtime/gpu/render_thread.cpp
+@@ -2,6 +2,7 @@
+ // takes at call time (state changes, resource headers, indices, rects) and goes on; vertex, texture and surface memory
+ // are read when the draw runs, as the console's GPU reads them after the call returns. The XDK's fences, busy checks
+ // and locks wait for that.
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -9,6 +10,11 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include <pthread.h>
++
++#include "gpu/linux_types.h"  // POP3 port patch (Linux)
++#endif
+ #include <smmintrin.h>
+ 
+ #include <algorithm>
+@@ -489,10 +495,14 @@ private:
+     }
+ 
+     void Run() {
++#ifdef _WIN32
+         using SetDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+         if (auto set = reinterpret_cast<SetDescription>(
+                 reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))))
+             set(GetCurrentThread(), L"render");
++#else
++        pthread_setname_np(pthread_self(), "render");
++#endif
+         for (;;) {
+             Batch* b;
+             {
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
 index 2bd0667..d173ae3 100644
 --- a/runtime/gpu/shaders.cpp
@@ -1765,6 +3399,145 @@ index 2bd0667..d173ae3 100644
              else if (t.kind == kTex2D && (t.flags & kTexWide))
                  body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
              else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
+diff --git a/runtime/gpu/spirv.cpp b/runtime/gpu/spirv.cpp
+index 4489d82..4caa6b9 100644
+--- a/runtime/gpu/spirv.cpp
++++ b/runtime/gpu/spirv.cpp
+@@ -1,4 +1,23 @@
+ // HLSL to SPIR-V for the Vulkan renderer, with DXC beside the exe
++#ifndef _WIN32
++// POP3 port patch (Linux): the compiler is called in spirv_linux.cpp
++#include "gpu/spirv.h"
++
++namespace gpu {
++
++std::vector<uint8_t> CompileSpirvBytes(const std::string& src, const std::string& entry, const std::string& profile,
++                                       std::string& errors);
++
++Microsoft::WRL::ComPtr<ID3DBlob> CompileSpirv(const std::string& src, const std::string& entry,
++                                              const std::string& profile, std::string& errors) {
++    std::vector<uint8_t> bytes = CompileSpirvBytes(src, entry, profile, errors);
++    Microsoft::WRL::ComPtr<ID3DBlob> blob;
++    if (!bytes.empty()) blob.Attach(new VectorBlob(std::move(bytes)));
++    return blob;
++}
++
++}  // namespace gpu
++#else
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -78,3 +97,4 @@ ComPtr<ID3DBlob> CompileSpirv(const std::string& src, const std::string& entry,
+ }
+ 
+ }  // namespace gpu
++#endif
+diff --git a/runtime/gpu/spirv.h b/runtime/gpu/spirv.h
+index 96a07e9..aaabaa3 100644
+--- a/runtime/gpu/spirv.h
++++ b/runtime/gpu/spirv.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ // HLSL to SPIR-V for the Vulkan renderer, with DXC's dxcompiler.dll beside the exe
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -9,6 +10,9 @@
+ #include <windows.h>
+ #include <d3dcommon.h>
+ #include <wrl/client.h>
++#else
++#include "gpu/linux_types.h"  // POP3 port patch (Linux)
++#endif
+ 
+ #include <cstdint>
+ #include <string>
+diff --git a/runtime/gpu/spirv_linux.cpp b/runtime/gpu/spirv_linux.cpp
+new file mode 100644
+index 0000000..74bb776
+--- /dev/null
++++ b/runtime/gpu/spirv_linux.cpp
+@@ -0,0 +1,79 @@
++// POP3 port patch (Linux): HLSL to SPIR-V with DXC's libdxcompiler.so beside the executable. On its own, as DXC's
++// headers bring their own stand-ins for the Windows types.
++#include <dlfcn.h>
++
++#include <cstdint>
++#include <cstring>
++#include <filesystem>
++#include <iterator>
++#include <string>
++#include <vector>
++
++#include <dxc/dxcapi.h>
++
++namespace app {
++std::filesystem::path ExeDir();
++}
++
++namespace gpu {
++
++namespace {
++
++constexpr uint32_t kTextureBinding = 4, kSamplerBinding = 8;  // gpu/spirv.h
++
++DxcCreateInstanceProc Dxc() {
++    static DxcCreateInstanceProc create = [] {
++        void* m = dlopen((app::ExeDir() / "libdxcompiler.so").c_str(), RTLD_NOW | RTLD_LOCAL);
++        if (!m) m = dlopen("libdxcompiler.so", RTLD_NOW | RTLD_LOCAL);
++        return m ? reinterpret_cast<DxcCreateInstanceProc>(dlsym(m, "DxcCreateInstance")) : nullptr;
++    }();
++    return create;
++}
++
++std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
++
++}  // namespace
++
++std::vector<uint8_t> CompileSpirvBytes(const std::string& src, const std::string& entry, const std::string& profile,
++                                       std::string& errors) {
++    // a compiler is not to be shared between threads: one per build thread, kept to the thread's end
++    thread_local IDxcCompiler3* compiler = nullptr;
++    if (!compiler && (!Dxc() || FAILED(Dxc()(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler))))) {
++        errors = "libdxcompiler.so not found";
++        return {};
++    }
++    std::wstring target = Wide(profile);
++    std::wstring main = Wide(entry);
++    std::wstring textures = std::to_wstring(kTextureBinding);
++    std::wstring samplers = std::to_wstring(kSamplerBinding);
++    const wchar_t* args[] = {L"-spirv", L"-T", target.c_str(), L"-E", main.c_str(), L"-HV", L"2018",
++                             L"-fspv-target-env=vulkan1.1", L"-fspv-entrypoint-name=main", L"-fvk-use-dx-position-w",
++                             L"-fvk-b-shift", L"0", L"0", L"-fvk-t-shift", textures.c_str(), L"0",
++                             L"-fvk-s-shift", samplers.c_str(), L"0"};
++    DxcBuffer buf{src.data(), src.size(), DXC_CP_UTF8};
++    IDxcResult* result = nullptr;
++    HRESULT status = E_FAIL;
++    HRESULT hr = compiler->Compile(&buf, args, UINT32(std::size(args)), nullptr, IID_PPV_ARGS(&result));
++    if (SUCCEEDED(hr) && result) result->GetStatus(&status);
++    std::vector<uint8_t> out;
++    if (FAILED(status)) {
++        IDxcBlobUtf8* err = nullptr;
++        if (result) result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&err), nullptr);
++        errors = err && err->GetStringLength() ? err->GetStringPointer() : "no compiler output";
++        if (err) err->Release();
++    } else {
++        IDxcBlob* spirv = nullptr;
++        result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&spirv), nullptr);
++        if (spirv && spirv->GetBufferSize()) {
++            const uint8_t* p = static_cast<const uint8_t*>(spirv->GetBufferPointer());
++            out.assign(p, p + spirv->GetBufferSize());
++        } else {
++            errors = "no SPIR-V out";
++        }
++        if (spirv) spirv->Release();
++    }
++    if (result) result->Release();
++    return out;
++}
++
++}  // namespace gpu
 diff --git a/runtime/gpu/state.h b/runtime/gpu/state.h
 index cb41514..aaef0a1 100644
 --- a/runtime/gpu/state.h
@@ -1790,6 +3563,26 @@ index a5310aa..fb5e438 100644
      g.pack_dir = root / "replacement";
      if (now.dumping) {
          g.dump_dir = root / "dumps";
+diff --git a/runtime/gpu/texturedumper_linux.cpp b/runtime/gpu/texturedumper_linux.cpp
+new file mode 100644
+index 0000000..1cee5b2
+--- /dev/null
++++ b/runtime/gpu/texturedumper_linux.cpp
+@@ -0,0 +1,14 @@
++// POP3 port patch (Linux): texture packs and texture dumps read and write images through Windows' codecs, which is
++// not ported; on Linux both are off and every texture is the game's own.
++#include "gpu/texturedumper.h"
++
++namespace gpu::texturedumper {
++
++bool Update() { return false; }
++uint32_t Generation() { return 0; }
++bool Replacing() { return false; }
++uint64_t Key(const TextureDesc&, const FormatInfo&, const uint8_t*, const uint32_t*) { return 0; }
++void Dump(uint64_t, const TextureDesc&, const uint8_t*, const uint32_t*) {}
++Lookup Take(uint64_t, Image&) { return Lookup::None; }
++
++}  // namespace gpu::texturedumper
 diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
 index 0b95c4b..ca5e6fc 100644
 --- a/runtime/gpu/vertex.cpp
@@ -1804,19 +3597,321 @@ index 0b95c4b..ca5e6fc 100644
  }
  
  IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
+diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
+index 14ee2e1..579d310 100644
+--- a/runtime/gpu/vulkan.cpp
++++ b/runtime/gpu/vulkan.cpp
+@@ -20,7 +20,13 @@
+ 
+ #include <imgui.h>
+ #include <backends/imgui_impl_vulkan.h>
++#ifdef _WIN32
+ #include <backends/imgui_impl_win32.h>
++#else
++namespace app {
++void UiNewFrame();  // POP3 port patch (Linux): app/main_linux.cpp, ImGui's platform side
++}
++#endif
+ 
+ #include "app/app.h"
+ #include "core/diag.h"
+@@ -739,7 +745,9 @@ private:
+     bool colorspace_ext_ = false;  // the instance can ask swap chains for HDR10
+     // Windows HDR on the window's display: the swap chain is HDR10, SDR encoded as Windows shows it, rather than left
+     // to the driver, whose SDR shows darker than Direct3D's
++#ifdef _WIN32
+     ComPtr<IDXGIFactory4> factory_;
++#endif
+     HMONITOR hdr_mon_ = nullptr;
+     bool hdr_display_ = false;
+     bool hdr_want_ = false;  // the swap chain was made for a display with Windows HDR on
+@@ -926,7 +934,11 @@ bool VulkanBackend::CreateInstance() {
+     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+     ai.pApplicationName = app::kGame.log;
+     ai.apiVersion = VK_API_VERSION_1_3;
++#ifdef _WIN32
+     std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
++#else
++    std::vector<const char*> extensions = app::VulkanInstanceExtensions();  // POP3 port patch (Linux)
++#endif
+     uint32_t n = 0;
+     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+     std::vector<VkExtensionProperties> available(n);
+@@ -946,6 +958,19 @@ bool VulkanBackend::CreateInstance() {
+     return true;
+ }
+ 
++#ifndef _WIN32
++// POP3 port patch (Linux): SDL knows which window system it runs on, and makes the surface for it
++bool VulkanBackend::CreateSurface(HWND) {
++    if (!app::CreateVulkanSurface(instance_, &surface_)) {
++        surface_ = VK_NULL_HANDLE;
++        LOGE("vulkan: no surface for the window");
++        return false;
++    }
++    return true;
++}
++
++void VulkanBackend::DetectHdr() {}
++#else
+ bool VulkanBackend::CreateSurface(HWND hwnd) {
+     VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+     si.hinstance = GetModuleHandleW(nullptr);
+@@ -957,6 +982,7 @@ bool VulkanBackend::CreateSurface(HWND hwnd) {
+     }
+     return true;
+ }
++#endif
+ 
+ // a graphics queue family that presents to the surface, -1 without one
+ int PresentingFamily(VkPhysicalDevice pd, VkSurfaceKHR surface) {
+@@ -2705,7 +2731,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+         float w = (r.x1 - r.x0) * dst_scale;
+         float h = (r.y1 - r.y0) * dst_scale;
+         // a Vulkan scissor starts inside the target
+-        RECT scissor{std::max(LONG(x), 0L), std::max(LONG(y), 0L), std::min(LONG(x + w), LONG(dst_t.w)),
++        RECT scissor{std::max(LONG(x), LONG(0)), std::max(LONG(y), LONG(0)), std::min(LONG(x + w), LONG(dst_t.w)),
+                      std::min(LONG(y + h), LONG(dst_t.h))};
+         if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
+         SetViewport(x, y, w, h);
+@@ -2810,6 +2836,7 @@ void VulkanBackend::FinishCapture(const Surface& front) {
+     LOGR("vulkan: frame captured to %s", cap_.dir.string().c_str());
+ }
+ 
++#ifdef _WIN32
+ // a factory made before Windows HDR was switched no longer tells
+ void VulkanBackend::DetectHdr() {
+     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
+@@ -2825,6 +2852,7 @@ void VulkanBackend::DetectHdr() {
+     paper_nits_ = SdrWhiteNits(mon);
+     LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
+ }
++#endif
+ 
+ void VulkanBackend::ResizeSwap() {
+     RECT rc;
+@@ -3046,7 +3074,11 @@ void VulkanBackend::BlitFrame(Target& t) {
+ void VulkanBackend::RenderUi() {
+     std::lock_guard lock(app::UiLock());
+     ImGui_ImplVulkan_NewFrame();
++#ifdef _WIN32
+     ImGui_ImplWin32_NewFrame();
++#else
++    app::UiNewFrame();
++#endif
+     ImGui::NewFrame();
+     if (app::kGame.ui) app::kGame.ui(fps_);
+     ImGui::Render();
+diff --git a/runtime/gpu/vulkan_api.cpp b/runtime/gpu/vulkan_api.cpp
+index 67dd635..5edbcf2 100644
+--- a/runtime/gpu/vulkan_api.cpp
++++ b/runtime/gpu/vulkan_api.cpp
+@@ -1,5 +1,9 @@
+ #include "gpu/vulkan_api.h"
+ 
++#ifndef _WIN32
++#include <dlfcn.h>
++#endif
++
+ namespace gpu {
+ 
+ #define VK_DEFINE_FUNCTION(name) PFN_##name name = nullptr;
+@@ -11,9 +15,15 @@ VK_DEVICE_FUNCTIONS(VK_DEFINE_FUNCTION)
+ 
+ bool LoadVulkan() {
+     // kept to the exit: a renderer swapped in later loads it again
++#ifdef _WIN32
+     static HMODULE dll = LoadLibraryW(L"vulkan-1.dll");
+     if (!dll) return false;
+     auto proc = reinterpret_cast<void*>(GetProcAddress(dll, "vkGetInstanceProcAddr"));
++#else  // POP3 port patch (Linux)
++    static void* dll = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++    if (!dll) return false;
++    void* proc = dlsym(dll, "vkGetInstanceProcAddr");
++#endif
+     vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(proc);
+     if (!vkGetInstanceProcAddr) return false;
+ #define VK_LOAD_GLOBAL(name) name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(nullptr, #name));
+diff --git a/runtime/gpu/vulkan_api.h b/runtime/gpu/vulkan_api.h
+index 9891248..dab20e9 100644
+--- a/runtime/gpu/vulkan_api.h
++++ b/runtime/gpu/vulkan_api.h
+@@ -6,12 +6,18 @@
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
++#ifdef _WIN32
+ #include <windows.h>
++#else
++#include "gpu/linux_types.h"  // POP3 port patch (Linux)
++#endif
+ #ifndef VK_NO_PROTOTYPES
+ #define VK_NO_PROTOTYPES
+ #endif
+ #include <vulkan/vulkan.h>
++#ifdef _WIN32
+ #include <vulkan/vulkan_win32.h>
++#endif
+ 
+ namespace gpu {
+ 
+@@ -20,6 +26,11 @@ namespace gpu {
+     X(vkEnumerateInstanceExtensionProperties) \
+     X(vkEnumerateInstanceVersion)
+ 
++#ifdef _WIN32
++#define VK_WIN32_SURFACE_FUNCTION(X) X(vkCreateWin32SurfaceKHR)
++#else  // POP3 port patch (Linux): SDL makes the surface
++#define VK_WIN32_SURFACE_FUNCTION(X)
++#endif
+ #define VK_INSTANCE_FUNCTIONS(X)                   \
+     X(vkDestroyInstance)                           \
+     X(vkEnumeratePhysicalDevices)                  \
+@@ -32,7 +43,7 @@ namespace gpu {
+     X(vkEnumerateDeviceExtensionProperties)        \
+     X(vkCreateDevice)                              \
+     X(vkGetDeviceProcAddr)                         \
+-    X(vkCreateWin32SurfaceKHR)                     \
++    VK_WIN32_SURFACE_FUNCTION(X)                   \
+     X(vkDestroySurfaceKHR)                         \
+     X(vkGetPhysicalDeviceSurfaceSupportKHR)        \
+     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)   \
+diff --git a/runtime/kernel/boot.cpp b/runtime/kernel/boot.cpp
+index 593c5cf..c61d0eb 100644
+--- a/runtime/kernel/boot.cpp
++++ b/runtime/kernel/boot.cpp
+@@ -6,6 +6,7 @@
+ #include "app/app.h"
+ #include "kernel/kernel.h"
+ 
++#ifdef _WIN32
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
+@@ -13,6 +14,12 @@
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
++#else  // POP3 port patch (Linux)
++#include <unistd.h>
++namespace app {
++const std::vector<std::string>& ArgList();  // app/main_linux.cpp: the command line as it came
++}
++#endif
+ #include "xbe/xbe.h"
+ 
+ namespace dispatch {
+@@ -169,6 +176,25 @@ std::wstring HandoverEvent(unsigned long process) {
+     return L"Local\\" + std::wstring(app::kGame.name) + L"Handover-" + std::to_wstring(process);
+ }
+ 
++#ifndef _WIN32
++// POP3 port patch (Linux): the next image's executable takes this process's place, with the same arguments
++void Relaunch(const char* exe) {
++    logx::Flush();
++    std::string path = (app::ExeDir() / exe).string();
++    std::vector<std::string> args = app::ArgList();
++    bool marked = false;
++    for (auto& a : args) marked |= a == "--relaunched";
++    if (!marked) args.push_back("--relaunched");
++    std::vector<char*> argv{path.data()};
++    for (size_t i = 1; i < args.size(); i++) argv.push_back(args[i].data());
++    argv.push_back(nullptr);
++    xnet::CloseSockets();
++    g_relaunching = true;
++    execv(path.c_str(), argv.data());
++    LOGE("relaunch: cannot start %s", path.c_str());
++    std::_Exit(0);
++}
++#else
+ namespace {
+ 
+ constexpr wchar_t kWindowArgument[] = L" --window ";
+@@ -225,6 +251,7 @@ void Relaunch(const char* exe) {
+     }
+     std::_Exit(0);
+ }
++#endif
+ 
+ void Shutdown(int code) {
+     LOGR("Exit (%d)", code);
+diff --git a/runtime/kernel/disc.cpp b/runtime/kernel/disc.cpp
+index 46ff931..72c5d8b 100644
+--- a/runtime/kernel/disc.cpp
++++ b/runtime/kernel/disc.cpp
+@@ -4,6 +4,7 @@
+ #include <cctype>
+ #include <cstring>
+ 
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -11,6 +12,10 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else  // POP3 port patch (Linux)
++#include <fcntl.h>
++#include <unistd.h>
++#endif
+ 
+ namespace kernel {
+ 
+@@ -44,6 +49,22 @@ std::string Upper(std::string s) {
+ 
+ }  // namespace
+ 
++#ifndef _WIN32
++// POP3 port patch (Linux)
++Disc::~Disc() {
++    if (file_ != -1) close(int(file_));
++}
++
++uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
++    uint32_t got = 0;
++    while (got < len) {
++        ssize_t n = pread(int(file_), static_cast<char*>(out) + got, len - got, off_t(at + got));
++        if (n <= 0) break;
++        got += uint32_t(n);
++    }
++    return got;
++}
++#else
+ Disc::~Disc() {
+     if (file_ == -1) return;
+     CloseHandle(HANDLE(file_));
+@@ -61,10 +82,15 @@ uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
+     if (!GetOverlappedResult(HANDLE(file_), &o, &got, TRUE)) return 0;
+     return got;
+ }
++#endif
+ 
+ bool Disc::Open(const std::filesystem::path& path, std::string& error) {
+     path_ = path;
++#ifdef _WIN32
+     file_ = intptr_t(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
++#else
++    file_ = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++#endif
+     if (file_ == -1) {
+         error = "cannot open the file";
+         return false;
 diff --git a/runtime/kernel/files.cpp b/runtime/kernel/files.cpp
-index cee63cb..af2adec 100644
+index cee63cb..a4db493 100644
 --- a/runtime/kernel/files.cpp
 +++ b/runtime/kernel/files.cpp
-@@ -5,6 +5,7 @@
+@@ -5,7 +5,9 @@
  #include <filesystem>
  #include <fstream>
  #include <map>
 +#include <mutex>
  
++#include "core/linux_compat.h"
  #include "kernel/disc.h"
  #include "kernel/kernel.h"
-@@ -26,6 +27,18 @@ std::string Upper(std::string s) {
+ #include "kernel/exports.h"
+@@ -26,6 +28,18 @@ std::string Upper(std::string s) {
      return s;
  }
  
@@ -1835,7 +3930,7 @@ index cee63cb..af2adec 100644
  std::string Normalize(std::string p) {
      std::replace(p.begin(), p.end(), '/', '\\');
      std::string out;
-@@ -299,12 +312,18 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+@@ -299,12 +313,18 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
      f->dir = e->dir;
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, 1);
@@ -1854,7 +3949,7 @@ index cee63cb..af2adec 100644
  std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle) { return Resolve(xbox_path, root_handle).host; }
  
  bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
-@@ -422,6 +441,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -422,6 +442,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
      f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, info);
@@ -1875,6 +3970,177 @@ index 163ea09..f3050f7 100644
  std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle);  // host path or empty
  bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out);  // from a host folder or the disc image
  
+diff --git a/runtime/kernel/memory.cpp b/runtime/kernel/memory.cpp
+index 12fa1a7..84db15c 100644
+--- a/runtime/kernel/memory.cpp
++++ b/runtime/kernel/memory.cpp
+@@ -8,8 +8,13 @@
+ 
+ #include "core/log.h"
+ 
++#ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#else  // POP3 port patch (Linux)
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
+ 
+ namespace mem {
+ 
+@@ -24,6 +29,40 @@ static bool InPhysical(uint32_t va) {
+            (va >= kWriteCombineBase && va < kWriteCombineBase + kPhysicalSize);
+ }
+ 
++#ifndef _WIN32
++// POP3 port patch (Linux): the same layout with mmap. The 4 GB are reserved without access, the console's RAM is
++// one memory file mapped at both of its windows.
++bool Init() {
++    const uint64_t size = 1ull << 32;
++    int ram = memfd_create("xbox-ram", MFD_CLOEXEC);
++    if (ram < 0 || ftruncate(ram, kPhysicalSize) != 0) {
++        LOGE("memory: could not create the console's RAM");
++        return false;
++    }
++    for (uint64_t hint : {0x100000000ull, 0x200000000ull, 0x300000000ull, 0ull}) {
++        void* b = mmap(reinterpret_cast<void*>(hint), size, PROT_NONE,
++                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | (hint ? MAP_FIXED_NOREPLACE : 0), -1, 0);
++        if (b == MAP_FAILED) continue;
++        uint8_t* base = static_cast<uint8_t*>(b);
++        bool ok = true;
++        for (uint32_t window : {kContiguousBase, kWriteCombineBase})
++            ok = ok && mmap(base + window, kPhysicalSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, ram, 0) !=
++                           MAP_FAILED;
++        if (ok) {
++            g_base = base;
++            break;
++        }
++        munmap(b, size);
++    }
++    close(ram);
++    if (!g_base) {
++        LOGE("memory: could not reserve the 4 GB guest space");
++        return false;
++    }
++    LOGI("memory: guest space at %p", static_cast<void*>(g_base));
++    return true;
++}
++#else
+ bool Init() {
+     const uint64_t size = 1ull << 32;
+     HANDLE ram = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kPhysicalSize, nullptr);
+@@ -56,6 +95,25 @@ bool Init() {
+     LOGI("memory: guest space at %p", static_cast<void*>(g_base));
+     return true;
+ }
++#endif
++
++// POP3 port patch (Linux): commit gives access to the pages, decommit takes it away and drops their contents
++static bool HostCommit(uint8_t* at, size_t size) {
++#ifdef _WIN32
++    return VirtualAlloc(at, size, MEM_COMMIT, PAGE_READWRITE) != nullptr;
++#else
++    return mprotect(at, size, PROT_READ | PROT_WRITE) == 0;
++#endif
++}
++
++static void HostDecommit(uint8_t* at, size_t size) {
++#ifdef _WIN32
++    VirtualFree(at, size, MEM_DECOMMIT);
++#else
++    madvise(at, size, MADV_DONTNEED);
++    mprotect(at, size, PROT_NONE);
++#endif
++}
+ 
+ // page commit map, one byte per 4 KB page
+ static std::vector<uint8_t> g_committed(0x100000, 0);
+@@ -65,7 +123,7 @@ bool Commit(uint32_t va, uint32_t size) {
+     uint32_t first = va & ~(kPage - 1);
+     uint64_t end = (uint64_t(va) + size + kPage - 1) & ~uint64_t(kPage - 1);
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+-    if (!VirtualAlloc(g_base + first, size_t(end - first), MEM_COMMIT, PAGE_READWRITE)) {
++    if (!HostCommit(g_base + first, size_t(end - first))) {
+         LOGE("memory: commit %08X+%X failed", first, uint32_t(end - first));
+         return false;
+     }
+@@ -78,7 +136,7 @@ void Decommit(uint32_t va, uint32_t size) {
+     uint32_t first = va & ~(kPage - 1);
+     uint64_t end = (uint64_t(va) + size + kPage - 1) & ~uint64_t(kPage - 1);
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+-    VirtualFree(g_base + first, size_t(end - first), MEM_DECOMMIT);
++    HostDecommit(g_base + first, size_t(end - first));
+     for (uint64_t p = first; p < end; p += kPage) g_committed[size_t(p >> 12)] = 0;
+ }
+ 
+diff --git a/runtime/kernel/threads.cpp b/runtime/kernel/threads.cpp
+index 137c57f..03af6ae 100644
+--- a/runtime/kernel/threads.cpp
++++ b/runtime/kernel/threads.cpp
+@@ -6,8 +6,12 @@
+ 
+ #include "kernel/kernel.h"
+ 
++#ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#else  // POP3 port patch (Linux)
++#include <pthread.h>
++#endif
+ 
+ namespace kernel {
+ 
+@@ -77,6 +81,30 @@ void MarkExited(Thread& t, uint32_t code) {
+     SignalChanged();
+ }
+ 
++#ifndef _WIN32
++// POP3 port patch (Linux)
++void NameHostThread(const char* name) {
++    char n[16];  // the kernel's limit
++    std::snprintf(n, sizeof(n), "%s", name);
++    pthread_setname_np(pthread_self(), n);
++}
++
++void Spawn(std::function<void()> fn) {
++    auto* f = new std::function<void()>(std::move(fn));
++    auto entry = [](void* p) -> void* {
++        std::unique_ptr<std::function<void()>> g(static_cast<std::function<void()>*>(p));
++        (*g)();
++        return nullptr;
++    };
++    pthread_attr_t attr;
++    pthread_attr_init(&attr);
++    pthread_attr_setstacksize(&attr, 64u << 20);
++    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++    pthread_t th;
++    if (pthread_create(&th, &attr, entry, f) != 0) delete f;
++    pthread_attr_destroy(&attr);
++}
++#else
+ void NameHostThread(const char* name) {
+     wchar_t w[64];
+     size_t i = 0;
+@@ -98,6 +126,7 @@ void Spawn(std::function<void()> fn) {
+     HANDLE h = ::CreateThread(nullptr, 64u << 20, entry, f, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+     if (h) ::CloseHandle(h);
+ }
++#endif
+ 
+ }  // namespace
+ 
+@@ -185,7 +214,11 @@ void ExitThread(uint32_t code) {
+         Unregister(t);
+     }
+     t_current.reset();
++#ifdef _WIN32
+     ::ExitThread(code);
++#else
++    pthread_exit(nullptr);  // POP3 port patch (Linux)
++#endif
+ }
+ 
+ void Resume(Thread& t) {
 diff --git a/runtime/xdk/bink.cpp b/runtime/xdk/bink.cpp
 index 001d1e1..c45519f 100644
 --- a/runtime/xdk/bink.cpp
@@ -1953,10 +4219,27 @@ index 001d1e1..c45519f 100644
      GUEST_ORIG(BinkNextFrame)(ctx, base);
  }
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index 17f89c4..71cab3f 100644
+index 17f89c4..e0d8128 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
-@@ -60,6 +60,10 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
+@@ -1,5 +1,6 @@
+ // Direct3D 8 (XDK 4831, 5659 and 5849) entry points the title calls, implemented on the host renderer.
+ // Resource creation, locking and the XG helpers stay recompiled: they only manage memory.
++#ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -7,6 +8,9 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include "core/linux_compat.h"  // POP3 port patch (Linux)
++#endif
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -60,6 +64,10 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
  #define SYM_D3D_InitDefaultState 0
  #define HAS_D3D_InitDefaultState 0
  #endif
@@ -1967,7 +4250,7 @@ index 17f89c4..71cab3f 100644
  #ifndef SYM_D3DDevice_SetPalette
  #define SYM_D3DDevice_SetPalette FFFFFE02
  #define HAS_D3DDevice_SetPalette 0
-@@ -100,6 +104,19 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
+@@ -100,6 +108,19 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
  #define SYM_D3DDevice_SetBackBufferScale FFFFFE0B
  #define HAS_D3DDevice_SetBackBufferScale 0
  #endif
@@ -1987,7 +4270,7 @@ index 17f89c4..71cab3f 100644
  #ifndef SYM_D3DDevice_DrawIndexedVerticesUP
  #define SYM_D3DDevice_DrawIndexedVerticesUP FFFFFE0C
  #define HAS_D3DDevice_DrawIndexedVerticesUP 0
-@@ -244,6 +261,9 @@ bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are
+@@ -244,6 +265,9 @@ bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are
  void UpdateViewportConstants() {
      auto& v = g_state.viewport;
      g_state.zscale = ZScale(g_state.zs);
@@ -1997,7 +4280,7 @@ index 17f89c4..71cab3f 100644
      float hw = v.w * 0.5f, hh = v.h * 0.5f;
      if (!g_own_constants) {
          g_state.vsc[58] = {hw, -hh, (v.max_z - v.min_z) * g_state.zscale, 0};
-@@ -279,6 +299,7 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
+@@ -279,6 +303,7 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
      uint32_t auto_depth = R32(pp + 0x20), depth_fmt = R32(pp + 0x24), interval = R32(pp + 0x30);
      if (!w) w = 640;
      if (!h) h = 480;
@@ -2005,7 +4288,19 @@ index 17f89c4..71cab3f 100644
      uint32_t ms = R32(pp + 0x10);  // D3DMULTISAMPLE_TYPE: samples across in bits 4-7, down in bits 0-3
      g_ms_x = std::max<uint32_t>(ms >> 4 & 0xF, 1);
      g_ms_y = std::max<uint32_t>(ms & 0xF, 1);
-@@ -542,6 +563,9 @@ HLE_STDCALL(D3DDevice_SetBackBufferScale, 2) {
+@@ -303,7 +328,11 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
+             LOGE("d3d: renderer init failed");
+             wchar_t text[160];
+             swprintf(text, std::size(text),
++#ifdef _WIN32
+                      L"%hs could not be started. Make sure your graphics card supports it and its driver is up to "
++#else
++                     L"%s could not be started. Make sure your graphics card supports it and its driver is up to "
++#endif
+                      L"date.",
+                      app::RendererName(renderer));
+             // no owner window: this runs on the title's thread and the window may already be fullscreen over the box
+@@ -542,6 +571,9 @@ HLE_STDCALL(D3DDevice_SetBackBufferScale, 2) {
      return 0;
  }
  HLE_STDCALL(D3DDevice_EnableOverlay, 1) { return 0; }
@@ -2015,7 +4310,7 @@ index 17f89c4..71cab3f 100644
  // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
  // fade from it at its first frames
  HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
-@@ -556,6 +580,31 @@ HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
+@@ -556,6 +588,31 @@ HLE_STDCALL(D3DDevice_PersistDisplay, 0) {
  }
  HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
  
@@ -2047,7 +4342,7 @@ index 17f89c4..71cab3f 100644
  // The library keeps the ramp in one of two device slots for GetGammaRamp: both get it, whichever one its index names
  HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
      uint8_t ramp[768];
-@@ -564,7 +613,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+@@ -564,7 +621,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
          for (uint32_t slot = 0; slot < 2; slot++)
              std::memcpy(HostPtr(kDevice + XDK_CDevice_GammaRamps + slot * sizeof(ramp)), ramp, sizeof(ramp));
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -2056,7 +4351,7 @@ index 17f89c4..71cab3f 100644
      return 0;
  }
  
-@@ -648,9 +697,10 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
+@@ -648,9 +705,10 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
          uint32_t i = Dev(kDevSwapCount) & 1;
          if (Dev(XDK_CDevice_GammaPending + i * 4) == 1) {
              SetDev(XDK_CDevice_GammaPending + i * 4, 0);
@@ -2068,7 +4363,7 @@ index 17f89c4..71cab3f 100644
      Walk(Dev(kDevPush));  // reports asked for at the end of the frame
      if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
      app::Pace();
-@@ -733,6 +783,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
+@@ -733,6 +791,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
          SetSimple(method, v);
          W32(kRenderState + rs * 4, v);  // titles read their states back from the library's table
      } else if (rs < gpu::kRsMax) {
@@ -2076,7 +4371,7 @@ index 17f89c4..71cab3f 100644
          SetComplex(rs, v);
      }
      return 0;
-@@ -1210,11 +1261,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -1210,11 +1269,162 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  // drawing
  
@@ -2240,7 +4535,7 @@ index 17f89c4..71cab3f 100644
      return 0;
  }
  
-@@ -1223,7 +1425,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
+@@ -1223,7 +1433,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
      Walk(Dev(kDevPush));
      SyncDeferred();
      const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
@@ -2249,7 +4544,7 @@ index 17f89c4..71cab3f 100644
      return 0;
  }
  
-@@ -1305,12 +1507,14 @@ void EndPrimitive() {
+@@ -1305,12 +1515,14 @@ void EndPrimitive() {
      uint32_t prim = g_im_prim, count = uint32_t(g_im_vertices.size() / 64), handle = g_state.vs_handle;
      g_im_prim = 0;
      if (!prim || !count) return;
@@ -2266,7 +4561,7 @@ index 17f89c4..71cab3f 100644
          if (from) {
              m.vs->program = from->program;
              m.vs->program_type = from->program_type;
-@@ -1504,6 +1708,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
+@@ -1504,6 +1716,17 @@ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
      LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
      if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
      Walk(Dev(kDevPush));
@@ -2284,3 +4579,39 @@ index 17f89c4..71cab3f 100644
      if (size >= 4) RunCommands(data, data + size - 4);
      return 0;
  }
+diff --git a/runtime/xdk/xnet_linux.cpp b/runtime/xdk/xnet_linux.cpp
+new file mode 100644
+index 0000000..7254d64
+--- /dev/null
++++ b/runtime/xdk/xnet_linux.cpp
+@@ -0,0 +1,4 @@
++// POP3 port patch (Linux): system link is not ported; a title without network calls needs only this
++namespace xnet {
++void CloseSockets() {}
++}  // namespace xnet
+diff --git a/tools/recomp/codegen_emit.cpp b/tools/recomp/codegen_emit.cpp
+index 586d838..a6013e5 100644
+--- a/tools/recomp/codegen_emit.cpp
++++ b/tools/recomp/codegen_emit.cpp
+@@ -326,6 +326,21 @@ bool CodeGen::Run() {
+         }
+     }
+     WriteIfChanged(out_ / "exports.def", library + exports);
++    // POP3 port patch (Linux): nothing is delay loaded there, so what the executable calls in the code's shared
++    // object goes through these: each finds its function in the object at its first call. A function's own name
++    // is weak, an override in the executable takes its place. They are linked from a library the executable does
++    // not export, or they would stand in front of the object's own functions.
++    std::string imports = "#include \"cpu/x86_ops.h\"\n\nnamespace dispatch {\nX86Func* Import(const char* name);\n}\n"
++                          "#define X86_IMPORT(n) \\\n"
++                          "    extern \"C\" void __imp__##n(X86Context& ctx, uint8_t* base) { \\\n"
++                          "        static X86Func* f = nullptr; \\\n"
++                          "        if (!f) f = dispatch::Import(\"__imp__\" #n); \\\n"
++                          "        f(ctx, base); \\\n"
++                          "    } \\\n"
++                          "    extern \"C\" __attribute__((weak)) void n(X86Context& ctx, uint8_t* base) { __imp__##n(ctx, base); }\n\n";
++    for (const std::vector<uint32_t>* list : {&funcs, &absent})
++        for (uint32_t f : *list) imports += F("X86_IMPORT(%s)\n", FuncName(f).c_str());
++    WriteIfChanged(out_ / "host_imports.cpp", imports);
+     WriteIfChanged(out_ / "imports.def", library + exports + aliases);
+ 
+     std::string stats = F("functions %zu\ninstructions %zu\n", funcs.size(), insn_count_);

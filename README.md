@@ -170,6 +170,38 @@ Known problems and things not yet tested:
 - Sound has not been listened to. The log reports some DirectSound effects as "not reproduced".
 - Only the D3D12 renderer was run.
 
+### Linux
+
+The port also builds as a native Linux program (x86-64): an SDL window, Vulkan for the picture, SDL for
+sound and controllers. There is no Linux release to download, as the game's code has to be recompiled
+from your own copy; build it from source instead:
+
+```sh
+python3 -I tools/xiso_extract.py "<your game>.iso" extract assets
+./build.sh
+out/build/linux/TwoThrones
+```
+
+`build.sh` lists the tools and packages it needs at its top, fetches the SDK and applies this project's
+patch to it. The game looks for `assets` beside the executable and in the folders above it; `--game
+<folder or .iso>` names another copy. Settings, saves and logs are written beside the executable, or to
+the folder given with `--data`.
+
+What differs from Windows:
+
+- Vulkan is the only renderer, so the graphics card needs a Vulkan driver.
+- No HDR output, texture packs or texture dumps.
+- The game's code is not built on first start: `build.sh` builds it.
+- No first-start progress window, boot splash or RecompLauncher integration.
+
+It was brought up under WSL2 with a software Vulkan driver: the game starts, plays into the first level
+and draws correctly there. It has not been run on a real Linux desktop with a graphics card yet, so
+speed, fullscreen modes, controllers and sound are untested on real hardware.
+
+`tools/linux_sync.sh`, `linux_errors.sh`, `linux_run.sh`, `linux_shot.sh` and `linux_keys.sh` are the
+aids used for that bring-up: they copy the project from a Windows checkout into WSL, build it, and run
+it with scripted input or real key presses.
+
 ### SDK patches
 
 This game needs runtime changes that are not in the SDK checkout. They are kept as
@@ -178,6 +210,7 @@ with `git -C sdk apply ../patches/xboxxberecomp-pop3.patch`):
 
 | Change | Why |
 |---|---|
+| Linux host (`*_linux.cpp`, `linux_compat.h`, `linux_types.h`, `#ifdef _WIN32` branches, CMake) | The SDK is Windows only: memory, threads, files, window, input, audio, DXC and the game-code library each get a Linux side, and the Windows-only files are left out of a Linux build |
 | `D3DDevice_SetVertexShaderInputDirect` | The game binds every mesh's vertex buffers and layout through it. Without it meshes draw from the wrong buffer. |
 | `D3DDevice_BeginPushBuffer`, `EndPushBuffer`, recorded `RunPushBuffer` | Static meshes are recorded once into a push buffer and replayed each frame. |
 | XYZRHW vertices in Begin/End immediate mode | All 2D (menus, text, full-screen passes) is drawn this way. |

@@ -1,0 +1,15 @@
+18 18.5 start
+30 30.5 down
+33 33.5 down
+36 36.5 down
+39 39.5 down
+42 42.5 down
+45 45.5 down
+49 50 capture
+56 56.5 a
+68 68.5 a
+80 81 capture
+88 88.5 a
+150 151 capture
+210 211 capture
+270 271 capture

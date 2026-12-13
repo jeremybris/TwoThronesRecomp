@@ -13,7 +13,11 @@
 // a b x y black white lt rt up down left right start back l3 r3 lx- lx+ ly- ly+ rx- rx+ ry- ry+. Times count from the
 // first poll of the pad. Lines starting with # are skipped. The input "capture" saves the frame shown at <from> under
 // XBE_CAPTURE_DIR (as F3 does), once.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "core/linux_compat.h"
+#endif
 
 #include <chrono>
 #include <cstdlib>
