@@ -394,18 +394,37 @@ index a9ad5ad..a4a3536 100644
      MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
 diff --git a/runtime/app/game_code_linux.cpp b/runtime/app/game_code_linux.cpp
 new file mode 100644
-index 0000000..c60135a
+index 0000000..78b86c5
 --- /dev/null
 +++ b/runtime/app/game_code_linux.cpp
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,217 @@
 +// POP3 port patch (Linux): the recompiled game code, <exe>.so, in place of game_code.cpp. A build made from source
-+// has it beside the executable already.
++// has it beside the executable already. A release has not: the first start builds it from the player's own game, as
++// on Windows, with the recompiler shipped in the compiler folder and the system's clang++ and lld. Progress goes to
++// the terminal and the log; there is no progress window.
++#include <fcntl.h>
++#include <spawn.h>
++#include <sys/stat.h>
++#include <sys/sysinfo.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <chrono>
 +#include <filesystem>
++#include <fstream>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <toml++/toml.hpp>
 +
 +#include "app/app.h"
 +#include "core/linux_compat.h"
 +#include "core/log.h"
 +#include "image_symbols.h"
++
++extern char** environ;
 +
 +namespace dispatch {
 +bool Load(const std::filesystem::path& dll);
@@ -413,20 +432,186 @@ index 0000000..c60135a
 +
 +namespace app {
 +
-+bool PrepareGameCode(const GameFiles&) {
-+    namespace fs = std::filesystem;
++namespace {
++
++namespace fs = std::filesystem;
++
++constexpr uint64_t kJobMemory = 768ull << 20;  // room for one compiler on the biggest file
++
++fs::path CompilerDir() { return ExeDir() / "compiler"; }
++fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
++
++bool Fail(const std::string& what) {
++    LOGE("Game code: %s", what.c_str());
++    MessageBoxW(nullptr, compat::Wide(what).c_str(), kGame.short_title, MB_ICONERROR);
++    return false;
++}
++
++// a program with its arguments, output added to the compile log; the process id, or -1
++pid_t Start(const std::vector<std::string>& args, const fs::path& dir) {
++    std::vector<char*> argv;
++    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
++    argv.push_back(nullptr);
++    posix_spawn_file_actions_t actions;
++    posix_spawn_file_actions_init(&actions);
++    posix_spawn_file_actions_addchdir_np(&actions, dir.c_str());
++    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, CompileLog().c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
++    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
++    pid_t pid = -1;
++    int err = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
++    posix_spawn_file_actions_destroy(&actions);
++    return err ? -1 : pid;
++}
++
++bool Run(const std::vector<std::string>& args, const fs::path& dir) {
++    pid_t pid = Start(args, dir);
++    int status = 0;
++    return pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
++}
++
++bool OnPath(const char* tool) {
++    std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
++    for (size_t at = 0; at <= path.size();) {
++        size_t end = path.find(':', at);
++        if (end == std::string::npos) end = path.size();
++        if (access((fs::path(path.substr(at, end - at)) / tool).c_str(), X_OK) == 0) return true;
++        at = end + 1;
++    }
++    return false;
++}
++
++// the config in compiler/config that names this xbe
++fs::path ConfigFor(const std::string& xbe) {
++    std::error_code ec;
++    for (auto& e : fs::directory_iterator(CompilerDir() / "config", ec)) {
++        try {
++            toml::table t = toml::parse_file(e.path().string());
++            if (fs::path(t["xbe"]["path"].value_or(std::string())).filename() == xbe) return e.path();
++        } catch (const toml::parse_error&) {
++        }
++    }
++    return {};
++}
++
++// a library serves the executable it was built for and the xbe it was translated from
++std::string StampFor(const std::string& name, const std::vector<uint8_t>& xbe) {
++    struct stat st {};
++    if (stat((ExeDir() / name).c_str(), &st) != 0) return {};
++    return std::to_string(st.st_size) + " " + std::to_string(st.st_mtime) + " " + Sha1(xbe);
++}
++
++std::string ReadLine(const fs::path& file) {
++    std::ifstream f(file);
++    std::string line;
++    std::getline(f, line);
++    return line;
++}
++
++size_t Slots() {
++    struct sysinfo si {};
++    sysinfo(&si);
++    uint64_t by_memory = uint64_t(si.freeram + si.bufferram) * si.mem_unit / kJobMemory;
++    size_t threads = std::max(1u, std::thread::hardware_concurrency());
++    return std::max<size_t>(1, std::min<uint64_t>(threads, std::max<uint64_t>(by_memory, 2)));
++}
++
++bool Build(const std::string& name, const fs::path& so, const fs::path& stamp_file, const std::string& stamp,
++           const std::vector<uint8_t>& xbe_data) {
++    if (!fs::exists(CompilerDir() / "xbe_recomp"))
++        return Fail("The game's code is not built yet and the compiler folder is missing. Extract the whole release "
++                    "again, then start the game.");
++    for (const char* tool : {"clang++", "ld.lld"})
++        if (!OnPath(tool))
++            return Fail("The first start builds the game's code from your copy of the game, which needs clang and "
++                        "lld. Install them (Debian/Ubuntu: sudo apt install clang lld; Fedora: sudo dnf install "
++                        "clang lld; Arch: sudo pacman -S clang lld), then start the game again.");
++    fs::path config = ConfigFor(IMAGE_XBE);
++    if (config.empty()) return Fail("No config for " IMAGE_XBE " in the compiler folder.");
++    std::error_code ec;
++    fs::path work = DataDir() != ExeDir() ? DataDir() / "cache" / "build" / name : CompilerDir() / "work" / name;
++    fs::create_directories(work, ec);
++    fs::create_directories(CompileLog().parent_path(), ec);
++    fs::remove(CompileLog(), ec);
++    auto began = std::chrono::steady_clock::now();
++    Say("First start: building the game's code from your copy. This takes a few minutes and happens once.");
++    LOGR("Game code: translating %s", IMAGE_XBE);
++    Say("  translating " IMAGE_XBE);
++    fs::path xbe = work / IMAGE_XBE;
++    std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(xbe_data.data()), std::streamsize(xbe_data.size()));
++    if (!Run({(CompilerDir() / "xbe_recomp").string(), config.string(), xbe.string(), work.string(), "--xdk",
++              (CompilerDir() / "xdk").string()}, work))
++        return Fail("Translating " IMAGE_XBE " failed. See logs/compile.log.");
++
++    std::vector<fs::path> sources;
++    for (auto& e : fs::directory_iterator(work, ec)) {
++        std::string file = e.path().filename().string();
++        if (file == "x86_func_mapping.cpp" || (file.rfind("x86_recomp.", 0) == 0 && e.path().extension() == ".cpp"))
++            sources.push_back(e.path());
++    }
++    std::sort(sources.begin(), sources.end());
++    if (sources.empty()) return Fail("Translating " IMAGE_XBE " wrote no code. See logs/compile.log.");
++    const size_t slots = Slots();
++    LOGR("Game code: compiling %zu files, %zu at a time", sources.size(), slots);
++    fs::path include = CompilerDir() / "include";
++    size_t next = 0, running = 0, done = 0;
++    bool ok = true;
++    while (next < sources.size() || running) {
++        while (ok && running < slots && next < sources.size()) {
++            const fs::path& src = sources[next++];
++            pid_t pid = Start({"clang++", "-std=c++20", "-O2", "-march=x86-64-v2", "-fno-strict-aliasing", "-DNDEBUG",
++                               "-DX86_GAME_CODE", "-nostdinc", "-nostdinc++", "-w", "-fPIC", "-isystem",
++                               (include / "freestanding").string(), "-I" + include.string(), "-I.", "-c",
++                               src.filename().string(), "-o", src.filename().string() + ".o"}, work);
++            if (pid < 0) ok = false;
++            else running++;
++        }
++        if (!running) break;
++        int status = 0;
++        if (wait(&status) < 0) break;
++        running--;
++        done++;
++        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) ok = false;
++        if (ok && (done % 8 == 0 || done == sources.size())) Say("  compiled " + std::to_string(done) + " of " + std::to_string(sources.size()));
++        if (!ok) next = sources.size();  // the ones running end, no more start
++    }
++    if (!ok) return Fail("Compiling the game's code failed. See logs/compile.log.");
++
++    LOGR("Game code: linking %s.so", name.c_str());
++    Say("  linking");
++    fs::path tmp = so;
++    tmp += ".tmp";
++    std::vector<std::string> link = {"clang++", "-shared", "-fuse-ld=lld", "-nostdlib", "-o", tmp.string()};
++    for (const fs::path& src : sources) link.push_back(src.filename().string() + ".o");
++    if (!Run(link, work)) return Fail("Linking the game's code failed. See logs/compile.log.");
++    fs::rename(tmp, so, ec);
++    if (ec) return Fail("The game's code could not be written to " + so.string());
++    std::ofstream(stamp_file) << stamp << "\n";
++    fs::remove_all(work, ec);
++    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
++    LOGR("Game code: built in %.0f s", secs);
++    Say("  done");
++    return true;
++}
++
++}  // namespace
++
++bool PrepareGameCode(const GameFiles& game) {
 +    std::string name;
 +    for (auto& [xbe, exe] : kGame.images)
 +        if (std::string(xbe) == IMAGE_XBE) name = exe;
 +    std::error_code ec;
-+    for (const fs::path& dir : {DataDir(), ExeDir()}) {
-+        fs::path so = dir / (name + ".so");
-+        if (!fs::exists(so, ec)) continue;
-+        if (dispatch::Load(so)) return true;
-+        LOGE("game code: %s did not load", so.c_str());
-+    }
-+    MessageBoxW(nullptr, L"The game's code was not found beside the executable.", kGame.short_title, MB_ICONERROR);
-+    return false;
++    fs::path so = DataDir() / (name + ".so");
++    fs::path stamp_file = DataDir() / (name + "_built.txt");
++    std::string stamp = StampFor(name, game.xbe);
++    // a build from source (build.sh) leaves the library beside the executable with no stamp
++    fs::path dev = ExeDir() / (name + ".so");
++    bool from_source = !fs::exists(ExeDir() / (name + "_built.txt"), ec) && fs::exists(dev, ec);
++    if (from_source) so = dev;
++    bool current = from_source || (fs::exists(so, ec) && !stamp.empty() && ReadLine(stamp_file) == stamp);
++    if (!current && !Build(name, so, stamp_file, stamp, game.xbe)) return false;
++    if (PrepareOnly()) return true;
++    if (dispatch::Load(so)) return true;
++    return Fail("The game's code did not load: " + so.string() + ". Delete that file and start the game again.");
 +}
 +
 +}  // namespace app

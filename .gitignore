@@ -34,3 +34,4 @@ settings.toml
 /analysis/*.log
 /analysis/boot_*.png
 __pycache__/
+*.tar.gz

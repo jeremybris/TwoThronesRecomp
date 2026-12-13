@@ -18,6 +18,7 @@ files extracted from it with `default.xbe` at the top.
   PC) and shows the port's settings on the game's page.
 - **Without it:** unzip the release, put your copy in its `assets` folder, and start `TwoThrones.exe`.
   The first start does the same setup behind a progress window.
+- **On Linux:** see [Linux](#linux) below.
 
 ### Launcher options
 
@@ -172,9 +173,17 @@ Known problems and things not yet tested:
 
 ### Linux
 
-The port also builds as a native Linux program (x86-64): an SDL window, Vulkan for the picture, SDL for
-sound and controllers. There is no Linux release to download, as the game's code has to be recompiled
-from your own copy; build it from source instead:
+The port also runs as a native Linux program (x86-64): an SDL window, Vulkan for the picture, SDL for
+sound and controllers.
+
+**From a release:** unpack `TwoThrones-v<version>-Linux-x64.tar.gz`, put your copy of the game (its
+`.iso`, or the extracted files) in the `assets` folder, and start `./TwoThrones` from a terminal. The
+first start builds the game's code from your copy with your system's `clang++` and `lld` (install them
+first: `sudo apt install clang lld`, `sudo dnf install clang lld` or `sudo pacman -S clang lld`); it
+takes a few minutes, prints its progress in the terminal, and happens once. The release needs glibc 2.39
+or newer (Ubuntu 24.04, Fedora 40, Debian 13 and later) and a graphics card with a Vulkan driver.
+
+**From source:**
 
 ```sh
 python3 -I tools/xiso_extract.py "<your game>.iso" extract assets
@@ -183,16 +192,19 @@ out/build/linux/TwoThrones
 ```
 
 `build.sh` lists the tools and packages it needs at its top, fetches the SDK and applies this project's
-patch to it. The game looks for `assets` beside the executable and in the folders above it; `--game
-<folder or .iso>` names another copy. Settings, saves and logs are written beside the executable, or to
-the folder given with `--data`.
+patch to it. `tools/linux_release.sh <version>` makes the release package, building inside an Ubuntu
+24.04 root so the executables run on older systems than the build machine.
+
+The game looks for `assets` beside the executable and in the folders above it; `--game <folder or
+.iso>` names another copy. Settings, saves and logs are written beside the executable, or to the folder
+given with `--data`.
 
 What differs from Windows:
 
-- Vulkan is the only renderer, so the graphics card needs a Vulkan driver.
+- Vulkan is the only renderer.
 - No HDR output, texture packs or texture dumps.
-- The game's code is not built on first start: `build.sh` builds it.
-- No first-start progress window, boot splash or RecompLauncher integration.
+- The first start has no progress window: progress is printed in the terminal.
+- No boot splash or RecompLauncher integration.
 
 It was brought up under WSL2 with a software Vulkan driver: the game starts, plays into the first level
 and draws correctly there. It has not been run on a real Linux desktop with a graphics card yet, so
