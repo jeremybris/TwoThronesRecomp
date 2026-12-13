@@ -35,5 +35,10 @@ if(NOT GAME_PARTITIONS)
     set(GAME_PARTITIONS 8)
 endif()
 
+# the port's version, as release.bat last wrote it: the log's first lines give it, so a report says which release it is
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS version.txt)
+file(STRINGS version.txt GAME_VERSION LIMIT_COUNT 1)
+set_source_files_properties(src/common/game_info.cpp PROPERTIES COMPILE_DEFINITIONS "GAME_VERSION=\"${GAME_VERSION}\"")
+
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 add_xbe_image(TwoThrones default.xbe game.toml ${GAME_PARTITIONS} game)

@@ -135,6 +135,9 @@ A pipeline whose shaders are already compiled is made at once (up to 4 ms a fram
 background, so its draw is not left out: only a shader the game has never used on this PC still makes an
 object appear a few frames late. Before this, a new mix of render states made the character blink out.
 
+The log's first line gives the port's version (`Port: v0.1.11`), so a report shows which release wrote it.
+`version.txt` holds it; `release.bat <version>` sets it and rebuilds.
+
 Freeze watchdog: when the game has shown no new frame for 5 seconds, the runtime writes where every thread is
 to `logs/twothrones.log` (lines starting `freeze:`) and a dump to `CrashDumps`, at most three times a run. It
 cannot see a game that keeps showing the same picture. `XBE_NO_FREEZE_WATCH` turns it off.

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "core/log.h"
 
 // menu.cpp: the recomp settings menu
 void GamePad(int port, input::Pad& pad);
@@ -7,6 +8,12 @@ bool MenuMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* 
 void MenuUi(double fps);
 void MenuWindow(void* hwnd);
 extern bool g_skip_logos, g_skip_story_intro, g_show_fps;
+
+// GameInfo::init. The version is version.txt's, which release.bat sets.
+static void Init() {
+    LOGR("Port: v" GAME_VERSION);
+    MenuInit();
+}
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
@@ -23,7 +30,7 @@ const app::GameInfo app::kGame = {
                 {"show_fps", &g_show_fps, nullptr}},                        // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
-    .init = MenuInit,                      // after the settings load, before the window and boot
+    .init = Init,                      // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = MenuWindow,                    // the game window is up
     .message = MenuMessage,                   // window messages first; true takes one
