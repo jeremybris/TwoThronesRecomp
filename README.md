@@ -131,6 +131,10 @@ waiting (`async_shaders` in settings.toml, on by default; 2D draws still wait). 
 two sizes keeps both textures instead of making one again twice a frame, which took the render thread from
 about 14 ms to 8 ms a frame in the first courtyard.
 
+A pipeline whose shaders are already compiled is made at once (up to 4 ms a frame) instead of in the
+background, so its draw is not left out: only a shader the game has never used on this PC still makes an
+object appear a few frames late. Before this, a new mix of render states made the character blink out.
+
 Freeze watchdog: when the game has shown no new frame for 5 seconds, the runtime writes where every thread is
 to `logs/twothrones.log` (lines starting `freeze:`) and a dump to `CrashDumps`, at most three times a run. It
 cannot see a game that keeps showing the same picture. `XBE_NO_FREEZE_WATCH` turns it off.
