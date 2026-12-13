@@ -12,13 +12,11 @@ for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property in
 for /d %%v in ("%VSDIR%\VC\Redist\MSVC\1*") do for /d %%c in ("%%v\x64\Microsoft.VC*.CRT") do set "VCRUNTIME=%%c"
 if not exist "%VCRUNTIME%\vcruntime140.dll" (echo Visual C++ runtime not found: install Visual Studio with the C++ workload & exit /b 1)
 if not exist "%OUT%\%GAME_EXE%.exe" call build.bat || exit /b 1
-rem the version goes into the executable (the log gives it): version.txt holds it, a change rebuilds
+rem the version goes into the executable (the log gives it): version.txt holds it, and the build takes a change up
 set "BUILT="
 if exist version.txt set /p BUILT=<version.txt
-if not "%BUILT%"=="%VERSION%" (
-    >version.txt echo %VERSION%
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\env.ps1 cmake --build "%OUT%" || exit /b 1
-)
+if not "%BUILT%"=="%VERSION%" >version.txt echo %VERSION%
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\env.ps1 -Drive "" cmake --build "%OUT%" || exit /b 1
 rem the configure step writes where the SDK is
 if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
 if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
