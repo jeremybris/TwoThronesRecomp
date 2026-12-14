@@ -2317,7 +2317,7 @@ index 0186e49..342014f 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..8e6f607 100644
+index 7945608..e22cff2 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -16,12 +16,16 @@
@@ -2482,7 +2482,7 @@ index 7945608..8e6f607 100644
      std::unordered_map<uint64_t, uint32_t> samplers_;
      uint32_t smp_used_ = 0;
      std::unordered_map<uint64_t, Target> targets_;
-@@ -489,8 +594,25 @@ private:
+@@ -489,8 +594,26 @@ private:
      uint32_t guest_w_ = 640;
      uint32_t guest_h_ = 480;
      uint32_t bb_w_ = 0;
@@ -2503,12 +2503,13 @@ index 7945608..8e6f607 100644
 +    uint32_t bloom_ = 3;
 +    bool soft_focus_ = true;
 +    bool post_next_ = false;
++    uint64_t draw_seq_ = 0;  // see Target::drawn_seq
 +    std::unordered_set<uint32_t> shown_;
 +    float BloomScale() const { return bloom_ == 1 ? 1.0f : bloom_ == 2 ? 2.0f : 4.0f; }
      // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
      struct Late {
          ComPtr<ID3D12Resource> rb[kFrames];
-@@ -548,6 +670,8 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -548,6 +671,8 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
                                   ui_heap_->GetCPUDescriptorHandleForHeapStart(),
                                   ui_heap_->GetGPUDescriptorHandleForHeapStart());
      LoadSettings();
@@ -2517,7 +2518,7 @@ index 7945608..8e6f607 100644
      Begin();
      LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
      return true;
-@@ -555,6 +679,13 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -555,6 +680,13 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
  
  // another renderer may take the window next: the GPU finishes and ImGui lets go first
  D3D12Backend::~D3D12Backend() {
@@ -2531,7 +2532,7 @@ index 7945608..8e6f607 100644
      if (ready_) {
          Flush();
          std::lock_guard lock(app::UiLock());
-@@ -637,7 +768,7 @@ void D3D12Backend::CreateBackBufferViews() {
+@@ -637,7 +769,7 @@ void D3D12Backend::CreateBackBufferViews() {
  void D3D12Backend::CreateHeaps() {
      srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
      smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
@@ -2540,7 +2541,7 @@ index 7945608..8e6f607 100644
      dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
      CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
      for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
-@@ -696,6 +827,8 @@ void D3D12Backend::CreateGammaLut() {
+@@ -696,6 +828,8 @@ void D3D12Backend::CreateGammaLut() {
  
  void D3D12Backend::LoadSettings() {
      scale_ = app::RenderScale(guest_h_);
@@ -2549,7 +2550,7 @@ index 7945608..8e6f607 100644
      texturedumper::Update();
      ext_ = g_extension.get();
      if (ext_) {
-@@ -815,10 +948,60 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -815,10 +949,60 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
      targets_.erase(it);
  }
  
@@ -2610,7 +2611,7 @@ index 7945608..8e6f607 100644
      t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
      t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
      D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-@@ -899,15 +1082,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -899,15 +1083,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
      TargetSlot slot = FindTargetSlot(s, depth, alt);
      UpdateTargetUsed(slot.data);
      if (slot.sized) return &slot.it->second;
@@ -2636,7 +2637,7 @@ index 7945608..8e6f607 100644
      t.data = slot.data;
      t.bytes = GuestPitch(slot.gw) * slot.gh;
      if (depth) t.bytes = slot.gw * slot.gh * 4;
-@@ -926,7 +1114,16 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
+@@ -926,7 +1115,16 @@ void D3D12Backend::UpdateTargetUsed(uint32_t data) {
  }
  
  bool D3D12Backend::BindTargets(const State& s) {
@@ -2654,7 +2655,15 @@ index 7945608..8e6f607 100644
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
      if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
      if (!rt && !ds) return false;
-@@ -1129,15 +1326,184 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
+@@ -934,6 +1132,7 @@ bool D3D12Backend::BindTargets(const State& s) {
+         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
+         Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+         rt->drawn = true;
++        rt->drawn_seq = ++draw_seq_;  // POP3 port patch
+     }
+     if (ds) {
+         Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+@@ -1129,15 +1328,184 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
      DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over), cb.gpu, slot, si);
  }
  
@@ -2841,7 +2850,7 @@ index 7945608..8e6f607 100644
      PerfScope perf_compile{g_perf.compile};
      g_perf.shaders++;
      HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
-@@ -1149,9 +1515,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1149,9 +1517,55 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -2897,7 +2906,7 @@ index 7945608..8e6f607 100644
  // a full screen pass's pipeline: solid, no culling, one target, writing all channels; callers set the blend
  D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps,
                                                                          DXGI_FORMAT rtv) const {
-@@ -1346,20 +1758,44 @@ float D3D12Backend::TargetScale() const {
+@@ -1346,20 +1760,44 @@ float D3D12Backend::TargetScale() const {
      return float(t->w) / float(t->gw);
  }
  
@@ -2943,7 +2952,7 @@ index 7945608..8e6f607 100644
      return pso.Get();
  }
  
-@@ -1595,6 +2031,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +2033,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -2951,9 +2960,25 @@ index 7945608..8e6f607 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1611,7 +2048,41 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,8 +2049,57 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+     bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
++    // POP3 port patch: a texture with a wider surface's pitch is a view into that surface. A target of its own left
++    // at the same address by an earlier pass (the title's surfaces share one pool of memory: the speed kill's blur
++    // draws into surfaces that lie where the glow passes' corners are) is not what it reads, unless that target
++    // was drawn to after the wider one. Without this the glow kept adding the blur's last bright picture.
++    if (tit != targets_.end() && !tit->second.depth && d.linear && !fi.depth && d.pitch != GuestPitch(d.width)) {
++        for (auto& [key, t] : targets_) {
++            if (t.depth || d.data <= t.data || d.data >= t.data + t.bytes) continue;
++            uint32_t pitch = GuestPitch(t.gw);
++            if (d.pitch != pitch || pitch != t.gw * 4) continue;
++            uint32_t off = d.data - t.data;
++            if (off % pitch / 4 + d.width > t.gw || off / pitch + d.height > t.gh) continue;
++            if (t.drawn_seq > tit->second.drawn_seq) tit = targets_.end();
++            break;
++        }
++    }
      if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
 -        return BindTargetTexture(s, stage, d, tit->second, box, stages);
 +        // POP3 port patch: a smaller linear texture at a target's address is the target's top left part
@@ -2994,7 +3019,7 @@ index 7945608..8e6f607 100644
      }
      return BindGuestTexture(s, stage, d, fi, stages);
  }
-@@ -1681,10 +2152,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1681,10 +2169,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
      if (vit != shader_src_.end()) {
          sh.vs_code = blobs_[vit->second].Get();
          sh.vh = vit->second;
@@ -3008,7 +3033,7 @@ index 7945608..8e6f607 100644
      shader_src_[sh.vkey] = sh.vh;
  }
  
-@@ -1709,9 +2181,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+@@ -1709,9 +2198,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      if (pit != shader_src_.end()) {
          sh.ps_code = blobs_[pit->second].Get();
          sh.ph = pit->second;
@@ -3020,7 +3045,7 @@ index 7945608..8e6f607 100644
      shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
  }
  
-@@ -1783,7 +2255,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -1783,7 +2272,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
          bool tg = targets_.count(SizedTargetKey(d.data, Format(d.format).depth, d.width, d.height));
          fprintf(cap_.file, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height,
                  tg ? " target" : "", res ? "" : " unbound");
@@ -3029,7 +3054,7 @@ index 7945608..8e6f607 100644
              cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
          }
      }
-@@ -1985,6 +2457,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1985,6 +2474,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      if (!BindTargets(s)) return;
      if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return;
  
@@ -3041,7 +3066,7 @@ index 7945608..8e6f607 100644
      // vertex shader
      DrawShaders sh = ClassifyShaders(s, a, count);
      if (sh.prog) EnsureProgramHash(s);
-@@ -1998,14 +2475,35 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1998,14 +2492,35 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      pk.quad = sh.quad;
      sh.pkey = Hash(&pk, sizeof(pk));
      EnsurePixelShader(pk, sh);
@@ -3079,7 +3104,7 @@ index 7945608..8e6f607 100644
      if (ext_) binds_ = {};  // the extension may set anything
      if (pso != binds_.pso) cl_->SetPipelineState(pso);
      binds_.pso = pso;
-@@ -2241,13 +2739,27 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,13 +2756,27 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -3109,7 +3134,7 @@ index 7945608..8e6f607 100644
      CreateBackBufferViews();
      bb_w_ = w;
      bb_h_ = h;
-@@ -2256,6 +2768,13 @@ void D3D12Backend::ResizeSwap() {
+@@ -2256,6 +2785,13 @@ void D3D12Backend::ResizeSwap() {
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
@@ -3123,7 +3148,7 @@ index 7945608..8e6f607 100644
      for (auto& t : cap_tex_) {
          char name[32];
          snprintf(name, sizeof(name), "tex_%08X", t.data);
-@@ -2320,7 +2839,101 @@ void D3D12Backend::RenderUi() {
+@@ -2320,7 +2856,101 @@ void D3D12Backend::RenderUi() {
      ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cl_.Get());
  }
  
@@ -3225,7 +3250,7 @@ index 7945608..8e6f607 100644
      D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
-@@ -2350,6 +2963,17 @@ void D3D12Backend::ReleaseOldTextures() {
+@@ -2350,6 +2980,17 @@ void D3D12Backend::ReleaseOldTextures() {
  }
  
  void D3D12Backend::ResetFrame() {
@@ -3243,7 +3268,7 @@ index 7945608..8e6f607 100644
      Frame& f = CurrentFrame();
      if (f.fence && fence_->GetCompletedValue() < f.fence) {
          auto perf_wait = PerfClock::now();
-@@ -2384,6 +3008,11 @@ void D3D12Backend::Present(const Surface& front) {
+@@ -2384,6 +3025,11 @@ void D3D12Backend::Present(const Surface& front) {
      }
      ResizeSwap();
      Target* t = EnsureTarget(front, false);
@@ -3255,7 +3280,7 @@ index 7945608..8e6f607 100644
      if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
      if (t) Resolve(*t);
      if (ramp_dirty_) UploadGammaRamp();
-@@ -2419,10 +3048,17 @@ void D3D12Backend::ApplySettings() {
+@@ -2419,10 +3065,17 @@ void D3D12Backend::ApplySettings() {
      if (texturedumper::Update()) ReleasePackTextures();
      float want = app::RenderScale(guest_h_);
      bool remake = ext_ && ext_->Settings();
@@ -3744,6 +3769,18 @@ index cb41514..aaef0a1 100644
      // stream layout parsed from the declaration: register -> stream, offset, type
      struct Input {
          int stream = -1;
+diff --git a/runtime/gpu/target.h b/runtime/gpu/target.h
+index a286d96..75aeaf4 100644
+--- a/runtime/gpu/target.h
++++ b/runtime/gpu/target.h
+@@ -14,6 +14,7 @@ struct TargetBase {
+     uint32_t data = 0, bytes = 0;
+     uint64_t epoch = 0, sig = 0;  // last lock seen, guest memory as last matched
+     bool drawn = false;           // the GPU wrote it since the last readback
++    uint64_t drawn_seq = 0;       // POP3 port patch: order of the last draw into it, among all targets
+     std::vector<uint8_t> read;    // what Sync left in guest memory
+     DXGI_FORMAT fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
+     float range = 1;         // colour held divided by it until the extension resolves the target
 diff --git a/runtime/gpu/texturedumper.cpp b/runtime/gpu/texturedumper.cpp
 index a5310aa..fb5e438 100644
 --- a/runtime/gpu/texturedumper.cpp
