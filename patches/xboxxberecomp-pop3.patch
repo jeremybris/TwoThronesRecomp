@@ -3829,7 +3829,7 @@ index 0b95c4b..ca5e6fc 100644
  
  IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index 14ee2e1..579d310 100644
+index 14ee2e1..084bfd3 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
 @@ -20,7 +20,13 @@
@@ -3856,7 +3856,15 @@ index 14ee2e1..579d310 100644
      HMONITOR hdr_mon_ = nullptr;
      bool hdr_display_ = false;
      bool hdr_want_ = false;  // the swap chain was made for a display with Windows HDR on
-@@ -926,7 +934,11 @@ bool VulkanBackend::CreateInstance() {
+@@ -782,6 +790,7 @@ private:
+     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
+     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
+     Target* bound_rt_ = nullptr;
++    uint64_t draw_seq_ = 0;  // POP3 port patch: see Target::drawn_seq
+     Target* bound_ds_ = nullptr;
+     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's target is made again
+     Target* draw_ds_ = nullptr;
+@@ -926,7 +935,11 @@ bool VulkanBackend::CreateInstance() {
      VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
      ai.pApplicationName = app::kGame.log;
      ai.apiVersion = VK_API_VERSION_1_3;
@@ -3868,7 +3876,7 @@ index 14ee2e1..579d310 100644
      uint32_t n = 0;
      vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
      std::vector<VkExtensionProperties> available(n);
-@@ -946,6 +958,19 @@ bool VulkanBackend::CreateInstance() {
+@@ -946,6 +959,19 @@ bool VulkanBackend::CreateInstance() {
      return true;
  }
  
@@ -3888,7 +3896,7 @@ index 14ee2e1..579d310 100644
  bool VulkanBackend::CreateSurface(HWND hwnd) {
      VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
      si.hinstance = GetModuleHandleW(nullptr);
-@@ -957,6 +982,7 @@ bool VulkanBackend::CreateSurface(HWND hwnd) {
+@@ -957,6 +983,7 @@ bool VulkanBackend::CreateSurface(HWND hwnd) {
      }
      return true;
  }
@@ -3896,7 +3904,73 @@ index 14ee2e1..579d310 100644
  
  // a graphics queue family that presents to the surface, -1 without one
  int PresentingFamily(VkPhysicalDevice pd, VkSurfaceKHR surface) {
-@@ -2705,7 +2731,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+@@ -1928,6 +1955,7 @@ bool VulkanBackend::BindTargets(const State& s) {
+     if (rt) {
+         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
+         rt->drawn = true;
++        rt->drawn_seq = ++draw_seq_;  // POP3 port patch
+     }
+     if (ds) ds->drawn = true;
+     bound_rt_ = rt;
+@@ -1968,6 +1996,7 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+     stages.k[stage] = 1;
+     stages.wide[stage] = 0;
+     stages.levels[stage] = 1;
++    for (float& f : stages.sub[stage]) f = 0;  // POP3 port patch
+     TextureDesc d;
+     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return VK_NULL_HANDLE;
+     const FormatInfo& fi = Format(d.format);
+@@ -1975,8 +2004,48 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+     info.rect = d.linear;
+     // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
+     auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height));
++    // POP3 port patch: as in the D3D12 backend. A linear texture laid inside a colour target's memory with the
++    // target's pitch is a part of that target (the title's glow passes shrink into corners of one surface and read
++    // them back).
++    Target* inside = nullptr;
++    uint32_t in_x = 0, in_y = 0;
++    if (d.linear && !fi.depth && !fi.compressed && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (t.depth || d.data <= t.data || d.data >= t.data + t.bytes) continue;
++            uint32_t pitch = GuestPitch(t.gw);
++            if (d.pitch != pitch || pitch != t.gw * 4) continue;
++            uint32_t off = d.data - t.data;
++            uint32_t x = off % pitch / 4;
++            uint32_t y = off / pitch;
++            if (x + d.width > t.gw || y + d.height > t.gh) continue;
++            inside = &t;
++            in_x = x;
++            in_y = y;
++            break;
++        }
++    }
++    // A target of its own left at the same address by an earlier pass (the title's surfaces share one pool of
++    // memory: the speed kill's blur draws into surfaces that lie where the glow passes' corners are) is not what
++    // such a view reads, unless that target was drawn to after the wider one. Without this the glow kept adding
++    // the blur's last bright picture.
++    if (tit != targets_.end() && inside && !tit->second.depth && d.pitch != GuestPitch(d.width) &&
++        inside->drawn_seq > tit->second.drawn_seq)
++        tit = targets_.end();
+     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
+-        return BindTargetTexture(s, stage, d, tit->second, stages);
++        // a smaller linear texture at a target's address is the target's top left part
++        Target& t = tit->second;
++        if (!t.depth && d.linear && (t.gw != d.width || t.gh != d.height) && d.pitch == GuestPitch(t.gw)) {
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++        }
++        return BindTargetTexture(s, stage, d, t, stages);
++    }
++    if (inside) {
++        stages.sub[stage][0] = float(inside->gw);
++        stages.sub[stage][1] = float(inside->gh);
++        stages.sub[stage][2] = float(in_x);
++        stages.sub[stage][3] = float(in_y);
++        return BindTargetTexture(s, stage, d, *inside, stages);
+     }
+     return BindGuestTexture(s, stage, d, fi, stages);
+ }
+@@ -2705,7 +2774,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
          float w = (r.x1 - r.x0) * dst_scale;
          float h = (r.y1 - r.y0) * dst_scale;
          // a Vulkan scissor starts inside the target
@@ -3905,7 +3979,7 @@ index 14ee2e1..579d310 100644
                       std::min(LONG(y + h), LONG(dst_t.h))};
          if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
          SetViewport(x, y, w, h);
-@@ -2810,6 +2836,7 @@ void VulkanBackend::FinishCapture(const Surface& front) {
+@@ -2810,6 +2879,7 @@ void VulkanBackend::FinishCapture(const Surface& front) {
      LOGR("vulkan: frame captured to %s", cap_.dir.string().c_str());
  }
  
@@ -3913,7 +3987,7 @@ index 14ee2e1..579d310 100644
  // a factory made before Windows HDR was switched no longer tells
  void VulkanBackend::DetectHdr() {
      HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
-@@ -2825,6 +2852,7 @@ void VulkanBackend::DetectHdr() {
+@@ -2825,6 +2895,7 @@ void VulkanBackend::DetectHdr() {
      paper_nits_ = SdrWhiteNits(mon);
      LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
  }
@@ -3921,7 +3995,7 @@ index 14ee2e1..579d310 100644
  
  void VulkanBackend::ResizeSwap() {
      RECT rc;
-@@ -3046,7 +3074,11 @@ void VulkanBackend::BlitFrame(Target& t) {
+@@ -3046,7 +3117,11 @@ void VulkanBackend::BlitFrame(Target& t) {
  void VulkanBackend::RenderUi() {
      std::lock_guard lock(app::UiLock());
      ImGui_ImplVulkan_NewFrame();
