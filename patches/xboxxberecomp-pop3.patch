@@ -2316,6 +2316,84 @@ index 0186e49..342014f 100644
 +#endif
  
  }  // namespace gpu
+diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
+index 84af948..416164a 100644
+--- a/runtime/gpu/d3d11.cpp
++++ b/runtime/gpu/d3d11.cpp
+@@ -415,6 +415,7 @@ private:
+     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
+     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
+     Target* bound_rt_ = nullptr;
++    uint64_t draw_seq_ = 0;  // POP3 port patch: see Target::drawn_seq
+     Target* bound_ds_ = nullptr;
+     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's copy is drawn
+     Target* draw_ds_ = nullptr;
+@@ -935,6 +936,7 @@ bool D3D11Backend::BindTargets(const State& s) {
+     if (rt) {
+         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
+         rt->drawn = true;
++        rt->drawn_seq = ++draw_seq_;  // POP3 port patch
+     }
+     if (ds) ds->drawn = true;
+     if (rt != bound_rt_ || ds != bound_ds_) {
+@@ -978,6 +980,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
+     stages.k[stage] = 1;
+     stages.wide[stage] = 0;
+     stages.levels[stage] = 1;
++    for (float& f : stages.sub[stage]) f = 0;  // POP3 port patch
+     TextureDesc d;
+     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return nullptr;
+     const FormatInfo& fi = Format(d.format);
+@@ -985,8 +988,48 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
+     info.rect = d.linear;
+     // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
+     auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height));
++    // POP3 port patch: as in the D3D12 backend. A linear texture laid inside a colour target's memory with the
++    // target's pitch is a part of that target (the title's glow passes shrink into corners of one surface and read
++    // them back).
++    Target* inside = nullptr;
++    uint32_t in_x = 0, in_y = 0;
++    if (d.linear && !fi.depth && !fi.compressed && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (t.depth || d.data <= t.data || d.data >= t.data + t.bytes) continue;
++            uint32_t pitch = GuestPitch(t.gw);
++            if (d.pitch != pitch || pitch != t.gw * 4) continue;
++            uint32_t off = d.data - t.data;
++            uint32_t x = off % pitch / 4;
++            uint32_t y = off / pitch;
++            if (x + d.width > t.gw || y + d.height > t.gh) continue;
++            inside = &t;
++            in_x = x;
++            in_y = y;
++            break;
++        }
++    }
++    // A target of its own left at the same address by an earlier pass (the title's surfaces share one pool of
++    // memory: the speed kill's blur draws into surfaces that lie where the glow passes' corners are) is not what
++    // such a view reads, unless that target was drawn to after the wider one. Without this the glow kept adding
++    // the blur's last bright picture.
++    if (tit != targets_.end() && inside && !tit->second.depth && d.pitch != GuestPitch(d.width) &&
++        inside->drawn_seq > tit->second.drawn_seq)
++        tit = targets_.end();
+     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
+-        return BindTargetTexture(s, stage, d, tit->second, stages);
++        // a smaller linear texture at a target's address is the target's top left part
++        Target& t = tit->second;
++        if (!t.depth && d.linear && (t.gw != d.width || t.gh != d.height) && d.pitch == GuestPitch(t.gw)) {
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++        }
++        return BindTargetTexture(s, stage, d, t, stages);
++    }
++    if (inside) {
++        stages.sub[stage][0] = float(inside->gw);
++        stages.sub[stage][1] = float(inside->gh);
++        stages.sub[stage][2] = float(in_x);
++        stages.sub[stage][3] = float(in_y);
++        return BindTargetTexture(s, stage, d, *inside, stages);
+     }
+     return BindGuestTexture(s, stage, d, fi, stages);
+ }
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
 index 7945608..e22cff2 100644
 --- a/runtime/gpu/d3d12.cpp
