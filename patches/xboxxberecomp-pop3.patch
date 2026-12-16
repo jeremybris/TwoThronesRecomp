@@ -2320,7 +2320,7 @@ index 0186e49..342014f 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 84af948..416164a 100644
+index 84af948..02a6dc1 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
 @@ -415,6 +415,7 @@ private:
@@ -2331,7 +2331,17 @@ index 84af948..416164a 100644
      Target* bound_ds_ = nullptr;
      Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's copy is drawn
      Target* draw_ds_ = nullptr;
-@@ -935,6 +936,7 @@ bool D3D11Backend::BindTargets(const State& s) {
+@@ -928,13 +929,16 @@ bool D3D11Backend::DepthCopy(const State& s) {
+ }
+ 
+ bool D3D11Backend::BindTargets(const State& s) {
+-    Target* rt = EnsureTarget(s.rt, false);
++    // POP3 port patch: as in the D3D12 backend. A colour surface without memory is no target, the draw is depth
++    // only (the title's shadow map pass sets such a surface of another size, which dropped the depth buffer below)
++    Target* rt = s.rt.data ? EnsureTarget(s.rt, false) : nullptr;
+     Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
+     if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
+     if (!rt && !ds) return false;
      if (rt) {
          if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
          rt->drawn = true;
@@ -2339,7 +2349,7 @@ index 84af948..416164a 100644
      }
      if (ds) ds->drawn = true;
      if (rt != bound_rt_ || ds != bound_ds_) {
-@@ -978,6 +980,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
+@@ -978,6 +982,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
      stages.levels[stage] = 1;
@@ -2347,7 +2357,7 @@ index 84af948..416164a 100644
      TextureDesc d;
      if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return nullptr;
      const FormatInfo& fi = Format(d.format);
-@@ -985,8 +988,48 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
+@@ -985,8 +990,66 @@ ID3D11ShaderResourceView* D3D11Backend::BindTexture(const State& s, int stage, D
      info.rect = d.linear;
      // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height));
@@ -2387,6 +2397,24 @@ index 84af948..416164a 100644
 +            stages.sub[stage][1] = float(t.gh);
 +        }
 +        return BindTargetTexture(s, stage, d, t, stages);
++    }
++    // POP3 port patch: as in the D3D12 backend. A depth texture smaller than the depth surface it lies in reads
++    // that part of the surface (the title's shadow maps are 512x512 views of a 1024x512 surface: one at its
++    // address, and a second that starts 512 texels into the surface's first row)
++    if (d.linear && fi.depth && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (!t.depth || d.data < t.data || d.width > t.gw || d.height > t.gh) continue;
++            uint32_t texel = ShadowDepthKind(d.format) == 2 ? 2 : 4, pitch = t.gw * texel, off = d.data - t.data;
++            uint32_t x0 = (off % pitch) / texel, y0 = off / pitch;
++            if (off % texel || x0 + d.width > t.gw || y0 + d.height > t.gh) continue;
++            LOG_FIRST(4, "d3d11: depth texture %08X %ux%u reads the depth buffer at %08X from %u,%u", d.data, d.width, d.height,
++                      t.data, x0, y0);
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++            stages.sub[stage][2] = float(x0);
++            stages.sub[stage][3] = float(y0);
++            return BindTargetTexture(s, stage, d, t, stages);
++        }
 +    }
 +    if (inside) {
 +        stages.sub[stage][0] = float(inside->gw);
@@ -3938,7 +3966,7 @@ index 0b95c4b..ca5e6fc 100644
  
  IndexBounds IndexRange(const uint8_t* ip, uint32_t count) {
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index 14ee2e1..084bfd3 100644
+index 14ee2e1..e7b5b0c 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
 @@ -20,7 +20,13 @@
@@ -4013,7 +4041,17 @@ index 14ee2e1..084bfd3 100644
  
  // a graphics queue family that presents to the surface, -1 without one
  int PresentingFamily(VkPhysicalDevice pd, VkSurfaceKHR surface) {
-@@ -1928,6 +1955,7 @@ bool VulkanBackend::BindTargets(const State& s) {
+@@ -1921,13 +1948,16 @@ bool VulkanBackend::DepthCopy(const State& s) {
+ }
+ 
+ bool VulkanBackend::BindTargets(const State& s) {
+-    Target* rt = EnsureTarget(s.rt, false);
++    // POP3 port patch: as in the D3D12 backend. A colour surface without memory is no target, the draw is depth
++    // only (the title's shadow map pass sets such a surface of another size, which dropped the depth buffer below)
++    Target* rt = s.rt.data ? EnsureTarget(s.rt, false) : nullptr;
+     Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
+     if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
+     if (!rt && !ds) return false;
      if (rt) {
          if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
          rt->drawn = true;
@@ -4021,7 +4059,7 @@ index 14ee2e1..084bfd3 100644
      }
      if (ds) ds->drawn = true;
      bound_rt_ = rt;
-@@ -1968,6 +1996,7 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+@@ -1968,6 +1998,7 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
      stages.levels[stage] = 1;
@@ -4029,7 +4067,7 @@ index 14ee2e1..084bfd3 100644
      TextureDesc d;
      if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return VK_NULL_HANDLE;
      const FormatInfo& fi = Format(d.format);
-@@ -1975,8 +2004,48 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+@@ -1975,8 +2006,66 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
      info.rect = d.linear;
      // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height));
@@ -4070,6 +4108,24 @@ index 14ee2e1..084bfd3 100644
 +        }
 +        return BindTargetTexture(s, stage, d, t, stages);
 +    }
++    // POP3 port patch: as in the D3D12 backend. A depth texture smaller than the depth surface it lies in reads
++    // that part of the surface (the title's shadow maps are 512x512 views of a 1024x512 surface: one at its
++    // address, and a second that starts 512 texels into the surface's first row)
++    if (d.linear && fi.depth && !d.cube && d.depth == 1) {
++        for (auto& [key, t] : targets_) {
++            if (!t.depth || d.data < t.data || d.width > t.gw || d.height > t.gh) continue;
++            uint32_t texel = ShadowDepthKind(d.format) == 2 ? 2 : 4, pitch = t.gw * texel, off = d.data - t.data;
++            uint32_t x0 = (off % pitch) / texel, y0 = off / pitch;
++            if (off % texel || x0 + d.width > t.gw || y0 + d.height > t.gh) continue;
++            LOG_FIRST(4, "vulkan: depth texture %08X %ux%u reads the depth buffer at %08X from %u,%u", d.data, d.width, d.height,
++                      t.data, x0, y0);
++            stages.sub[stage][0] = float(t.gw);
++            stages.sub[stage][1] = float(t.gh);
++            stages.sub[stage][2] = float(x0);
++            stages.sub[stage][3] = float(y0);
++            return BindTargetTexture(s, stage, d, t, stages);
++        }
++    }
 +    if (inside) {
 +        stages.sub[stage][0] = float(inside->gw);
 +        stages.sub[stage][1] = float(inside->gh);
@@ -4079,7 +4135,7 @@ index 14ee2e1..084bfd3 100644
      }
      return BindGuestTexture(s, stage, d, fi, stages);
  }
-@@ -2705,7 +2774,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+@@ -2705,7 +2794,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
          float w = (r.x1 - r.x0) * dst_scale;
          float h = (r.y1 - r.y0) * dst_scale;
          // a Vulkan scissor starts inside the target
@@ -4088,7 +4144,7 @@ index 14ee2e1..084bfd3 100644
                       std::min(LONG(y + h), LONG(dst_t.h))};
          if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
          SetViewport(x, y, w, h);
-@@ -2810,6 +2879,7 @@ void VulkanBackend::FinishCapture(const Surface& front) {
+@@ -2810,6 +2899,7 @@ void VulkanBackend::FinishCapture(const Surface& front) {
      LOGR("vulkan: frame captured to %s", cap_.dir.string().c_str());
  }
  
@@ -4096,7 +4152,7 @@ index 14ee2e1..084bfd3 100644
  // a factory made before Windows HDR was switched no longer tells
  void VulkanBackend::DetectHdr() {
      HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
-@@ -2825,6 +2895,7 @@ void VulkanBackend::DetectHdr() {
+@@ -2825,6 +2915,7 @@ void VulkanBackend::DetectHdr() {
      paper_nits_ = SdrWhiteNits(mon);
      LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
  }
@@ -4104,7 +4160,7 @@ index 14ee2e1..084bfd3 100644
  
  void VulkanBackend::ResizeSwap() {
      RECT rc;
-@@ -3046,7 +3117,11 @@ void VulkanBackend::BlitFrame(Target& t) {
+@@ -3046,7 +3137,11 @@ void VulkanBackend::BlitFrame(Target& t) {
  void VulkanBackend::RenderUi() {
      std::lock_guard lock(app::UiLock());
      ImGui_ImplVulkan_NewFrame();
