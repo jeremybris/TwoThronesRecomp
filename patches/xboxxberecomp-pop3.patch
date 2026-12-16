@@ -2018,21 +2018,23 @@ index 0000000..c5f8167
 +inline void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 +#endif
 diff --git a/runtime/core/log.cpp b/runtime/core/log.cpp
-index 7e6507d..840ac10 100644
+index 7e6507d..a8301a4 100644
 --- a/runtime/core/log.cpp
 +++ b/runtime/core/log.cpp
-@@ -52,7 +52,9 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
+@@ -52,7 +52,11 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
  const std::string& Path() { return g_path; }
  
  void Write(Level lv, const char* fmt, ...) {
 -    if (!kVerbose && lv < Level::Error) return;
-+    // POP3 port patch: XBE_LOG_INFO=1 keeps Info and Warn lines in a release build's log, for bring-up
-+    static const bool info = std::getenv("XBE_LOG_INFO") != nullptr;
++    // POP3 port patch: Info and Warn lines are kept in a release build's log, so a player's report shows how far the
++    // start got (a report of a black screen under Proton held nothing past the game's name). XBE_LOG_QUIET=1 leaves
++    // them out.
++    static const bool info = std::getenv("XBE_LOG_QUIET") == nullptr;
 +    if (!kVerbose && lv < Level::Error && !(info && lv >= Level::Info)) return;
      char msg[4096];
      va_list ap;
      va_start(ap, fmt);
-@@ -68,7 +70,7 @@ void Write(Level lv, const char* fmt, ...) {
+@@ -68,7 +72,7 @@ void Write(Level lv, const char* fmt, ...) {
      n = std::min(n, int(sizeof(line)) - 1);
      if (g_file) {
          std::fwrite(line, 1, size_t(n), g_file);
@@ -3580,7 +3582,7 @@ index d06532d..9aadbbc 100644
              Batch* b;
              {
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..d173ae3 100644
+index 2bd0667..e669aa1 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
 @@ -1,4 +1,4 @@
@@ -3589,7 +3591,27 @@ index 2bd0667..d173ae3 100644
  #include "gpu/vertex.h"
  
  #include <algorithm>
-@@ -433,7 +433,7 @@ std::string TexFetch(const PixelKey& k, int i) {
+@@ -74,7 +74,9 @@ int mac_arl(float v) { return (int)floor(v + 1e-3); }
+ float magclamp(float v) { float m = clamp(abs(v), 5.42101e-20, 1.84467e+19); return v < 0 ? -m : m; }
+ float4 ilu_rcp(float v) { return (1.0 / v).xxxx; }
+ float4 ilu_rcc(float v) { return magclamp(1.0 / v).xxxx; }
+-float4 ilu_rsq(float v) { return v == 0 ? (1.#INF).xxxx : (rsqrt(abs(v))).xxxx; }
++// infinity by its bits: Wine's HLSL compiler takes the 1.#INF literal for a syntax error, and then no vertex shader is
++// made and the screen stays black
++float4 ilu_rsq(float v) { return v == 0 ? (asfloat(0x7F800000)).xxxx : (rsqrt(abs(v))).xxxx; }
+ // 2^floor(v), fraction, 2^v
+ float4 ilu_exp(float v) {
+     float whole = floor(v);
+@@ -83,7 +85,7 @@ float4 ilu_exp(float v) {
+ // exponent, mantissa, log2 of |v|; zero logs to negative infinity
+ float4 ilu_log(float v) {
+     float mag = abs(v), l2 = log2(mag), ex = floor(l2);
+-    return mag == 0 ? float4(-1.#INF, 1, -1.#INF, 1) : float4(ex, mag / exp2(ex), l2, 1);
++    return mag == 0 ? float4(asfloat(0xFF800000), 1, asfloat(0xFF800000), 1) : float4(ex, mag / exp2(ex), l2, 1);
+ }
+ // power clamped to 128 less 1/256
+ float4 ilu_lit(float4 s) {
+@@ -433,7 +435,7 @@ std::string TexFetch(const PixelKey& k, int i) {
      };
      auto depth = [&](const std::string& ref) {
          std::string uv = TexUv(t, i, F("%s.xy / %s.w", q, q));
@@ -3598,7 +3620,7 @@ index 2bd0667..d173ae3 100644
          return put(F("shadow(tex%d, smp%d, ", i, i) + uv + rest);
      };
      std::string s;
-@@ -554,8 +554,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
+@@ -554,8 +556,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
  std::string ShaderHooks::Shadow() const {
      std::string r = g_reversed_depth ? "1 - clamp(z, 0, mx) / mx" : "clamp(z, 0, mx) / mx";
      return R"(// the sampler compares, a linear filter blends the four results like the console does
@@ -3611,7 +3633,7 @@ index 2bd0667..d173ae3 100644
      return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
  }
  )";
-@@ -730,18 +733,28 @@ PosLanes WrittenPosLanes(const Tok& k) {
+@@ -730,18 +735,28 @@ PosLanes WrittenPosLanes(const Tok& k) {
  }
  
  // clip z and w each from one dp4 or dph, z later only taken into the viewport: their w - z can be one dot
@@ -3642,7 +3664,7 @@ index 2bd0667..d173ae3 100644
      return z == 1 && w == 1;
  }
  
-@@ -759,7 +772,8 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
+@@ -759,7 +774,8 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
      s += kVsHelpers;
      s += VsInputs(regs, decode);
      s += kVsPrologue;
@@ -3652,7 +3674,7 @@ index 2bd0667..d173ae3 100644
      for (size_t n = 0; n + 4 <= prog.size(); n += 4) {
          Tok k{&prog[n]};
          uint32_t mac = k.f(1, 21, 4), ilu = k.f(1, 25, 3);
-@@ -794,7 +808,14 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
+@@ -794,7 +810,14 @@ std::string VertexProgramHlsl(const std::vector<uint32_t>& prog, uint16_t regs,
          }
          if (k.f(3, 0, 1)) break;  // last instruction
      }
@@ -3668,7 +3690,7 @@ index 2bd0667..d173ae3 100644
      return s;
  }
  
-@@ -906,8 +927,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
+@@ -906,8 +929,17 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
          else s += F("        oT%d = float4(tc.xy, %s, 1);\n", t, count >= 3 ? "tc.z" : "0");
          s += "    }\n";
      }
@@ -3687,7 +3709,7 @@ index 2bd0667..d173ae3 100644
      s += R"(
      VOut o;
      // like the pretransformed ones, target sized passes end half a console pixel short of the far edges
-@@ -994,7 +1024,7 @@ std::string PixelHlsl(const PixelKey& k) {
+@@ -994,7 +1026,7 @@ std::string PixelHlsl(const PixelKey& k) {
              std::string cube;
              if (t.shadow)
                  body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
