@@ -271,6 +271,27 @@ void DrawMenu(double fps) {
         ImGui::EndDisabled();
     }
 
+    ImGui::SeparatorText("Language");
+    {
+        // the console's language, which the game reads at boot; one the game has no files for stays in the list as a
+        // placeholder and plays in English
+        static const uint32_t language_at_start = s.language;
+        static std::string names[app::kLanguageCount];
+        const char* shown[app::kLanguageCount];
+        for (uint32_t i = 0; i < app::kLanguageCount; i++) {
+            const app::Language& l = app::kLanguages[i];
+            if (names[i].empty()) names[i] = l.in_game ? l.name : std::string(l.name) + " (not in this game)";
+            shown[i] = names[i].c_str();
+        }
+        int at = int(s.language < app::kLanguageCount ? s.language : 0);
+        if (ImGui::Combo("Game language", &at, shown, int(app::kLanguageCount), int(app::kLanguageCount))) {
+            s.language = uint32_t(at);
+            changed = true;
+        }
+        if (!app::kLanguages[s.language].in_game) ImGui::TextDisabled("The game has no files for this language: it plays in English.");
+        else if (s.language != language_at_start) ImGui::TextDisabled("Language changes apply the next time the game starts.");
+    }
+
     ImGui::SeparatorText("Movies");
     {
         static const bool logos_at_start = g_skip_logos, intro_at_start = g_skip_story_intro;

@@ -217,10 +217,10 @@ index 1d3bbdb..59b560d 100644
 +    endif()
  endfunction()
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..df54e09 100644
+index 9c1f9e5..9410723 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
-@@ -36,6 +36,18 @@ struct Settings {
+@@ -36,9 +36,49 @@ struct Settings {
      bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
      uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
      uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
@@ -235,11 +235,42 @@ index 9c1f9e5..df54e09 100644
 +    bool console_contrast = false;
 +    // POP3 port patch: the title's soft focus, a blurred copy of the picture blended over it
 +    bool soft_focus = true;
++    // POP3 port patch: the console's language, an index into kLanguages; the title reads it at boot and shows its own
++    // text and voices in it. The first start takes the computer's language, later ones what the settings file holds.
++    uint32_t language = 0;
 +    bool async_shaders = true;  // POP3 port patch: shaders new mid-play are made in the background, their draws left out till then
      std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
  };
  
-@@ -49,12 +61,27 @@ struct Mode {
++// POP3 port patch: the languages of the menu's list: the ten most spoken, then the title's others. console is the
++// language code the Xbox dashboard stored (0: the console had none); in_game, the title carries that language's
++// files. One that is not in the game is a placeholder: the title is told English.
++struct Language {
++    const char* key;      // in the settings file
++    const char* name;
++    const char* locale;   // ISO 639-1, as the computer names its language
++    uint32_t console;
++    bool in_game;
++    bool europe = false;  // the title has it for a European console alone
++};
++inline constexpr Language kLanguages[] = {
++    {"english", "English", "en", 1, true},       {"chinese", "Chinese", "zh", 8, false},
++    {"hindi", "Hindi", "hi", 0, false},          {"spanish", "Spanish", "es", 5, true},
++    {"french", "French", "fr", 4, true},         {"arabic", "Arabic", "ar", 0, false},
++    {"bengali", "Bengali", "bn", 0, false},      {"portuguese", "Portuguese", "pt", 9, false},
++    {"russian", "Russian", "ru", 0, false},      {"urdu", "Urdu", "ur", 0, false},
++    {"german", "German", "de", 3, true, true},   {"italian", "Italian", "it", 6, true, true},
++};
++inline constexpr uint32_t kLanguageCount = sizeof(kLanguages) / sizeof(kLanguages[0]);
++uint32_t ConsoleLanguage();  // XC_LANGUAGE as the title is told, fixed for the run
++// XC_FACTORY_GAME_REGION: North America (1), or Europe and the rest of the world (4) for a language the title has
++// there alone. The video standard stays NTSC either way, so the frame rate and the movies do not change.
++uint32_t ConsoleRegion();
++
+ Settings& Get();
+ void Load();
+ void Save();
+@@ -49,12 +89,27 @@ struct Mode {
      uint32_t width, height;
  };
  Mode Desktop();
@@ -267,7 +298,7 @@ index 9c1f9e5..df54e09 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -68,6 +95,12 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+@@ -68,6 +123,12 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
  bool PrepareGameCode(const GameFiles& game);
  int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
  void* Window();  // HWND
@@ -280,7 +311,7 @@ index 9c1f9e5..df54e09 100644
  // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
  bool OpenSplash();        // window thread, at launch; false without one, and the game window opens at once
  void SplashFirstFrame();  // the game's first Swap: waits out the splash's minimum, then opens the game window
-@@ -115,5 +148,11 @@ extern const GameInfo kGame;
+@@ -115,5 +176,11 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -1703,7 +1734,7 @@ index 0000000..3836d37
 +    kernel::Shutdown(0);
 +}
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..4c0df17 100644
+index fef8136..845d40a 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
 @@ -1,4 +1,5 @@
@@ -1712,7 +1743,7 @@ index fef8136..4c0df17 100644
  #ifndef WIN32_LEAN_AND_MEAN
  #define WIN32_LEAN_AND_MEAN
  #endif
-@@ -6,6 +7,9 @@
+@@ -6,8 +7,14 @@
  #define NOMINMAX
  #endif
  #include <windows.h>
@@ -1721,8 +1752,13 @@ index fef8136..4c0df17 100644
 +#endif
  
  #include <algorithm>
++#include <cctype>
++#include <cstdlib>
++#include <cstring>
  #include <fstream>
-@@ -37,14 +41,18 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
+ #include <mutex>
+ #include <sstream>
+@@ -37,14 +44,18 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
      return fallback;
  }
  
@@ -1742,7 +1778,77 @@ index fef8136..4c0df17 100644
  }
  
  Settings& Get() {
-@@ -74,6 +82,14 @@ void Load() {
+@@ -52,12 +63,69 @@ Settings& Get() {
+     return s;
+ }
+ 
++namespace {
++
++// POP3 port patch: the computer's language as an index into kLanguages, English when it is not in the list
++uint32_t ComputerLanguage() {
++    std::string code;
++#ifdef _WIN32
++    wchar_t iso[16] = {};
++    if (GetLocaleInfoW(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), LOCALE_SISO639LANGNAME, iso, 16))
++        for (const wchar_t* c = iso; *c; c++) code += char(*c);
++#else
++    // as gettext orders them; "C" and "POSIX" name no language
++    for (const char* name : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
++        const char* v = std::getenv(name);
++        if (!v || !*v || !std::strcmp(v, "C") || !std::strcmp(v, "POSIX")) continue;
++        code = v;
++        break;
++    }
++#endif
++    code = code.substr(0, code.find_first_of("_-.:@"));
++    for (char& c : code) c = char(std::tolower(static_cast<unsigned char>(c)));
++    for (uint32_t i = 0; i < kLanguageCount; i++)
++        if (code == kLanguages[i].locale) return i;
++    return 0;
++}
++
++// The settings file's language; a file without one (a first start, or the first with this version) gets the
++// computer's, written at once so that later starts keep it whatever the computer's language becomes.
++void LoadLanguage(const toml::table& t) {
++    Settings& s = Get();
++    std::string key = t["language"].value_or(std::string());
++    for (uint32_t i = 0; i < kLanguageCount; i++) {
++        if (key != kLanguages[i].key) continue;
++        s.language = i;
++        return;
++    }
++    s.language = ComputerLanguage();
++    LOGR("Language: %s, from the computer's language", kLanguages[s.language].name);
++    Save();
++}
++
++}  // namespace
++
++namespace {
++const Language& LanguageAtStart() {
++    static const uint32_t at_start = Get().language;  // the title reads it more than once: one answer for the run
++    return kLanguages[at_start < kLanguageCount ? at_start : 0];
++}
++}  // namespace
++
++uint32_t ConsoleLanguage() {
++    const Language& l = LanguageAtStart();
++    return l.in_game && l.console ? l.console : 1;
++}
++
++uint32_t ConsoleRegion() { return LanguageAtStart().in_game && LanguageAtStart().europe ? 4 : 1; }
++
+ void Load() {
+     Settings& s = Get();
+     toml::table t;
+     try {
+         t = toml::parse_file(File().string());
+     } catch (...) {
++        LoadLanguage(t);
+         return;
+     }
+     std::string mode = t["display_mode"].value_or(std::string(kModes[uint32_t(s.display_mode)]));
+@@ -74,6 +142,14 @@ void Load() {
      s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
      s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
      s.join_ip = t["join_ip"].value_or(s.join_ip);
@@ -1757,7 +1863,15 @@ index fef8136..4c0df17 100644
      s.audio_output = std::min(t["audio_output"].value_or(s.audio_output), audio::kOutputMono);
      for (const Option& o : kGame.options) {
          if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
-@@ -99,6 +115,14 @@ toml::table Table() {
+@@ -81,6 +157,7 @@ void Load() {
+     }
+     if (kGame.load) kGame.load(&t);
+     audio::SetOutputMode(s.audio_output);
++    LoadLanguage(t);
+ }
+ 
+ namespace {
+@@ -99,6 +176,15 @@ toml::table Table() {
                    {"dump_textures", s.dump_textures},
                    {"texture_dump_format", int64_t(s.texture_dump_format)},
                    {"join_ip", s.join_ip},
@@ -1769,10 +1883,11 @@ index fef8136..4c0df17 100644
 +                  {"soft_focus", s.soft_focus},
 +                  {"async_shaders", s.async_shaders},
 +                  {"widescreen", int64_t(s.widescreen)},
++                  {"language", kLanguages[s.language < kLanguageCount ? s.language : 0].key},
                    {"audio_output", int64_t(s.audio_output)}};
      for (const Option& o : kGame.options) {
          if (o.flag) t.insert(o.key, *o.flag);
-@@ -117,7 +141,12 @@ void Save() {
+@@ -117,7 +203,12 @@ void Save() {
      std::ofstream f(tmp);
      f << Table() << "\n";
      f.close();
@@ -1785,7 +1900,7 @@ index fef8136..4c0df17 100644
  }
  
  void LogSettings() {
-@@ -129,6 +158,10 @@ void LogSettings() {
+@@ -129,6 +220,10 @@ void LogSettings() {
          if (!line.empty()) LOGR("  %s", line.c_str());
  }
  
@@ -1796,7 +1911,7 @@ index fef8136..4c0df17 100644
  Mode Desktop() {
      HMONITOR mon = MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
      MONITORINFOEXW mi{};
-@@ -139,6 +172,7 @@ Mode Desktop() {
+@@ -139,6 +234,7 @@ Mode Desktop() {
          return {dm.dmPelsWidth, dm.dmPelsHeight};
      return {uint32_t(GetSystemMetrics(SM_CXSCREEN)), uint32_t(GetSystemMetrics(SM_CYSCREEN))};
  }
@@ -1804,7 +1919,7 @@ index fef8136..4c0df17 100644
  
  Mode Output() {
      const Settings& s = Get();
-@@ -170,6 +204,9 @@ Mode CachedOutput() {
+@@ -170,6 +266,9 @@ Mode CachedOutput() {
  
  // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
  bool Widescreen() {
@@ -4611,6 +4726,38 @@ index 137c57f..03af6ae 100644
  }
  
  void Resume(Thread& t) {
+diff --git a/runtime/kernel/xboxkrnl.cpp b/runtime/kernel/xboxkrnl.cpp
+index 3b24d51..f6b8651 100644
+--- a/runtime/kernel/xboxkrnl.cpp
++++ b/runtime/kernel/xboxkrnl.cpp
+@@ -1240,11 +1240,11 @@ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
+     uint32_t index = a[0], type_out = a[1], value = a[2], len = a[3], result_len = a[4];
+     uint32_t v = 0;
+     switch (index) {
+-        case 7: v = 1; break;                      // XC_LANGUAGE english
++        case 7: v = app::ConsoleLanguage(); break;  // XC_LANGUAGE (POP3 port patch: the settings' language)
+         case 8: v = VideoFlags(); break;          // XC_VIDEO_FLAGS
+         case 9: v = 0; break;                      // XC_AUDIO_FLAGS stereo
+         case 0x103: v = 0x00400100; break;         // XC_FACTORY_AV_REGION NTSC-M
+-        case 0x104: v = 1; break;                  // XC_FACTORY_GAME_REGION north america
++        case 0x104: v = app::ConsoleRegion(); break;  // XC_FACTORY_GAME_REGION (POP3 port patch: by the language)
+         case 0x12: v = 1; break;                   // XC_DVD_REGION
+         default: break;
+     }
+@@ -1253,11 +1253,11 @@ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
+         // the whole EEPROM image: user settings live at 0xC0 onwards
+         if (type_out) W32(type_out, 3);  // REG_BINARY
+         if (value && len >= 0x100) {
+-            W32(value + 0xE8, 1);                     // language
++            W32(value + 0xE8, app::ConsoleLanguage());  // language
+             W32(value + 0xEC, VideoFlags());          // video flags
+             W32(value + 0xF0, 0);                     // audio flags, stereo
+             W32(value + 0x58, 0x00400100);            // factory video standard
+-            W32(value + 0x2C, 1);                     // factory game region
++            W32(value + 0x2C, app::ConsoleRegion());  // factory game region
+         }
+         if (result_len) W32(result_len, 0x100);
+         return kSuccess;
 diff --git a/runtime/xdk/bink.cpp b/runtime/xdk/bink.cpp
 index 001d1e1..c45519f 100644
 --- a/runtime/xdk/bink.cpp
