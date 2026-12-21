@@ -138,6 +138,16 @@ A pipeline whose shaders are already compiled is made at once (up to 4 ms a fram
 background, so its draw is not left out: only a shader the game has never used on this PC still makes an
 object appear a few frames late. Before this, a new mix of render states made the character blink out.
 
+Shader seed (following the Sands of Time port): a release can carry `shaders.seed` and `pipelines.seed` beside
+the executable, the compiled shaders and the pipeline list of a game played before the release was made. A new
+install reads from them what its own `cache` lacks and makes the pipelines while the title starts, so the first
+time something is drawn it is not left out (the character blinking out on a first run). To record one, put an
+empty file named `record-shaders.txt` beside `TwoThrones.exe` (or set `XBE_SHADER_RECORD`) and play: each time
+the game starts and each time it closes, this PC's `cache` is written beside the executable as the two files,
+added to a seed already there. Copy them to the `seed` folder of this repository and `release.bat` packs them.
+A seed stays good until the SDK's shader generator changes; entries it no longer matches are skipped. Direct3D 12
+only: the Vulkan and Direct3D 11 renderers have no shader cache.
+
 The log's first line gives the port's version (`Port: v0.1.11`), so a report shows which release wrote it.
 `version.txt` holds it; `release.bat <version>` sets it and rebuilds.
 
@@ -240,7 +250,8 @@ with `git -C sdk apply ../patches/xboxxberecomp-pop3.patch`):
 | `XBE_LOG_INFO=1` | Keeps the runtime's info lines in a release build's log. `tools\run.ps1` sets it. |
 | `XBE_BINK_FAST=n` | Test aid: movies step `n` frames at a time, so the 4.5 minute intro ends sooner. |
 | `XBE_HDR_FORCE=1` | Test aid: the HDR10 output path even when Windows HDR is off for the display. |
-| `XBE_NO_SHADER_CACHE=1` | Test aid: compile every shader again instead of reading `cache\shaders`. |
+| `XBE_NO_SHADER_CACHE=1` | Test aid: compile every shader again instead of reading `cache\shaders` or the release's seed. |
+| Shader seed (`shaders.seed`, `pipelines.seed`, `record-shaders.txt` or `XBE_SHADER_RECORD`) | Compiled shaders and the pipeline list shipped with a release, read where this PC's cache has nothing yet; see above. |
 
 ### Symbols added by hand
 
