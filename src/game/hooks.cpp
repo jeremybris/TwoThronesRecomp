@@ -36,6 +36,8 @@ namespace {
 
 // true for the frame that begins a new 1/30 s of game time: every frame at the console's pace
 bool g_picture_tick = true;
+// how many frames the game draws where the console drew one: 1 at the console's pace or below it
+float g_frames_per_console_frame = 1;
 // XBE_PERF: frames, and how often the picture block ran and was held, in the last second
 uint32_t g_picture_frames = 0, g_picture_ran = 0, g_picture_held = 0;
 
@@ -81,6 +83,7 @@ X86_FUNC(sub_000DB340) {
     const double want = smooth + carry * 0.05;
     const double rate = std::min(std::max(std::round(1.0 / want), 15.0), 1000.0);
     carry = std::min(std::max(carry + took - 1.0 / rate, -0.1), 0.1);
+    g_frames_per_console_frame = float(std::max(rate / 30, 1.0));
     app::FreeTitleRate();
     uint32_t screen = R32(0x92A5C4);
     const float twice = float(rate * 2);
@@ -89,6 +92,72 @@ X86_FUNC(sub_000DB340) {
     __imp__sub_000DB340(ctx, base);
     W32(0x92A5C4, screen);
     StepPictureClock();
+}
+
+// ---- ropes and chains (after the Warrior Within port)
+// Object modifier type 0x14: links of a fixed length, moved by sub_00074DA0 once a frame. Amounts in it were set for
+// 30 frames a second:
+// - a rope that hangs free takes a whole 1/30 s step every frame (sub_00075C70 sets 0x921C0C, for which sub_00076370
+//   ignores the time step it is given): it moved as many times too fast as there are frames to the console's one;
+// - the damping (+0x20, a share of the speed) is taken off once a frame, so a swinging rope stopped too soon;
+// - the pull that keeps the end below the prince's hands straight is multiplied by the time step (0x5AAA14 is its
+//   strength), and the step comes in again when the pull moves the rope: the end whipped about, hardly held;
+// - a push (sub_0041A5D0) is a force that lasts one frame, so a short frame made it weak.
+// Each is set here for the frames there are. At 30 frames a second or fewer nothing changes. The rate counts, not the
+// time step, which the game also shortens for slow motion: that stays as on the console.
+namespace {
+
+void SetFloat(uint32_t va, float v) { std::memcpy(HostPtr(va), &v, 4); }
+
+float GetFloat(uint32_t va) {
+    float v;
+    std::memcpy(&v, HostPtr(va), 4);
+    return v;
+}
+
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_00074DA0);
+X86_FUNC(sub_00074DA0) {
+    constexpr uint32_t kPull = 0x5AAA14;
+    const float frames = g_frames_per_console_frame;
+    const uint32_t rope = R32(R32(ctx.esp + 4) + 0xC);
+    if (frames <= 1 || !rope) return __imp__sub_00074DA0(ctx, base);
+    const float damping = GetFloat(rope + 0x20), pull = GetFloat(kPull);
+    if (damping > 0 && damping < 1) SetFloat(rope + 0x20, 1 - std::pow(1 - damping, 1 / frames));
+    SetFloat(kPull, pull * frames);
+    LOG_FIRST(1, "game: ropes set for %.1f frames to the console's one (damping %.3f)", frames, damping);
+    __imp__sub_00074DA0(ctx, base);
+    SetFloat(rope + 0x20, damping);
+    SetFloat(kPull, pull);
+}
+
+// moves the links by the step in xmm2, or by 1/30 s when 0x921C0C is set
+X86_EXTERN_FUNC(__imp__sub_00076370);
+X86_FUNC(sub_00076370) {
+    constexpr uint32_t kWholeStep = 0x921C0C;
+    const float frames = g_frames_per_console_frame;
+    if (frames > 1 && R32(kWholeStep)) {
+        W32(kWholeStep, 0);
+        ctx.xmm[2].f[0] = 1 / (30 * frames);
+    }
+    __imp__sub_00076370(ctx, base);
+}
+
+// pushes the rope of the object in eax by the vector at [esp+4], scaled for the call and put back
+X86_EXTERN_FUNC(__imp__sub_0041A5D0);
+X86_FUNC(sub_0041A5D0) {
+    // Three callers push once, as the prince starts to sway the rope. The fourth (it returns to 0x33ECA4) gives a small
+    // push in a random direction every 11 frames while he hangs on it: more frames bring more of them, and pushes in
+    // random directions add up as the square root of their number.
+    const float frames = g_frames_per_console_frame;
+    const float scale = R32(ctx.esp) == 0x33ECA4 ? std::sqrt(frames) : frames;
+    const uint32_t push = R32(ctx.esp + 4);
+    float was[3];
+    std::memcpy(was, HostPtr(push), sizeof(was));
+    for (uint32_t i = 0; i < 3; i++) SetFloat(push + i * 4, was[i] * scale);
+    __imp__sub_0041A5D0(ctx, base);
+    std::memcpy(HostPtr(push), was, sizeof(was));
 }
 
 // ---- particle sprites change picture 30 times a second (after the Warrior Within port)

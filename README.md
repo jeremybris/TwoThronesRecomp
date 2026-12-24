@@ -155,6 +155,9 @@ Particle sprites (the flames of the title screen) change picture 30 times a seco
 `[[hook]]` in the particle update (`sub_0042E0B0`, `ParticlePictureHeld` in `src/game/hooks.cpp`) holds that
 step on the frames that do not begin a new 1/30 s of game time. `POP3_FAST_PICTURES=1` turns it off.
 
+Ropes and chains move as they do at 30 frames a second at any frame rate: the amounts their code applies once a
+frame are set for the frames there are (`sub_00074DA0`, `sub_00076370` and `sub_0041A5D0` in `src/game/hooks.cpp`).
+
 Freeze watchdog: when the game has shown no new frame for 5 seconds, the runtime writes where every thread is
 to `logs/twothrones.log` (lines starting `freeze:`) and a dump to `CrashDumps`, at most three times a run. It
 cannot see a game that keeps showing the same picture. `XBE_NO_FREEZE_WATCH` turns it off.
