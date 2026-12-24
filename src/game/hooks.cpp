@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "../common/wide.h"
 #include "app/app.h"
 #include "core/log.h"
 #include "xdk/hle.h"
@@ -173,3 +174,66 @@ bool ParticlePictureHeld(X86Context&, uint8_t*) {
     (held ? g_picture_held : g_picture_ran)++;
     return held;
 }
+
+// ---- the features shared by the three ports (src/common/extras.h, src/common/wide.h)
+namespace extras {
+static bool Centred(uint32_t slot) { return (slot >= 0x19 && slot <= 0x1D) || slot == 0x30 || slot == 0x31 || slot == 0x55; }
+const Game kGame = {
+    .view = 0x922164, .cam = 0xE0, .held = 0x921D34, .playing = 0x92171C, .loop = 0x599DC0,
+    .slots = 0x5A, .centred = Centred, .stretched = false, .edge = 270, .margin = 10, .stick_from = 0.45f,
+};
+const WideGame kWide = {.flag = 0x92A5C8, .shapes = 0x5A2620, .hud_angle = 0x586004, .hud_scale = 0x586000};
+}  // namespace extras
+
+// sub_00048330 sets a view up for drawing: the camera at edi is copied into the view, then its projection is set
+X86_EXTERN_FUNC(__imp__sub_00048330);
+X86_FUNC(sub_00048330) { extras::SetUpView(ctx, base, ctx.edi, __imp__sub_00048330); }
+// the projection, the camera at [esp+4], and the culling planes, the camera in esi
+X86_EXTERN_FUNC(__imp__sub_000C8DA0);
+X86_FUNC(sub_000C8DA0) { extras::Project(ctx, base, __imp__sub_000C8DA0); }
+X86_EXTERN_FUNC(__imp__sub_00424FB0);
+X86_FUNC(sub_00424FB0) { extras::Planes(ctx, base, __imp__sub_00424FB0); }
+
+// sub_0001F0F0 runs once a frame while a film plays, and asks sub_000D8540 (button in ecx, pad in edx) whether A or
+// Start was pressed, or B in the films seen from the game's extras. With "Hold to skip films" the answer is whether
+// one was held long enough.
+X86_EXTERN_FUNC(__imp__sub_0001F0F0);
+X86_FUNC(sub_0001F0F0) {
+    extras::MovieFrame();
+    __imp__sub_0001F0F0(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_000D8540);
+X86_FUNC(sub_000D8540) {
+    const uint32_t asked_from = R32(ctx.esp);
+    if (extras::g_hold_to_skip && (asked_from == 0x1F314 || asked_from == 0x1F324 || asked_from == 0x1F34C)) {
+        Return(ctx, extras::SkipAnswer() ? 1 : 0, 0);
+        return;
+    }
+    __imp__sub_000D8540(ctx, base);
+}
+
+// sub_00444E20 draws the HUD: 90 elements at +0x14 of the group in its first argument, all with the opacity at +0x10,
+// which the game moves to fade the HUD in and out. For the call it is scaled by the opacity of the settings.
+uint32_t g_hud_opacity = 100;  // %, 100 the game's own
+X86_EXTERN_FUNC(__imp__sub_00444E20);
+X86_FUNC(sub_00444E20) {
+    const uint32_t group = R32(ctx.esp + 4);
+    if (!group) return __imp__sub_00444E20(ctx, base);
+    const uint32_t was = R32(group + 0x10), percent = std::min(g_hud_opacity, 100u);
+    if (percent < 100) {
+        float own;
+        std::memcpy(&own, &was, 4);
+        own = std::clamp(own, 0.0f, 1.0f) * float(percent) / 100.0f;
+        std::memcpy(HostPtr(group + 0x10), &own, 4);
+    }
+    extras::DrawHud(ctx, 0x442C80);
+    if (percent < 100) W32(group + 0x10, was);
+}
+
+// the level is loaded, and the main thread waits for the loading screen's thread to end
+X86_EXTERN_FUNC(__imp__sub_000C2520);
+X86_FUNC(sub_000C2520) { extras::LoadingDone(ctx, base, __imp__sub_000C2520); }
+
+// a stick as the scripts read it, -1 to 1 across and up, to [esi]
+X86_EXTERN_FUNC(__imp__sub_000D7BC0);
+X86_FUNC(sub_000D7BC0) { extras::StickValue(ctx, base, ctx.esi, 0x5DE5DC, __imp__sub_000D7BC0); }

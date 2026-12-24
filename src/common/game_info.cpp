@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "core/log.h"
+#include "wide.h"
 
 // menu.cpp: the recomp settings menu
 void GamePad(int port, input::Pad& pad);
@@ -7,6 +8,7 @@ void MenuInit();
 bool MenuMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
 void MenuUi(double fps);
 void MenuWindow(void* hwnd);
+extern uint32_t g_hud_opacity;  // hooks.cpp
 extern bool g_skip_logos, g_skip_story_intro, g_show_fps;
 
 // GameInfo::init. The version is version.txt's, which release.bat sets.
@@ -25,7 +27,17 @@ const app::GameInfo app::kGame = {
     .splash = L"splash",                  // optional splash.png or splash.bmp beside the exe
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "TwoThrones"}},  // each recompiled xbe and its exe, for title launches
-    .options = {{"skip_logos", &g_skip_logos, nullptr},
+    .options = {{"hold_to_skip", &extras::g_hold_to_skip, nullptr},
+                {"fast_loading", &extras::g_fast_loading, nullptr},
+                {"field_of_view", nullptr, &extras::g_fov},
+                {"camera_speed_x", nullptr, &extras::g_speed_x},
+                {"camera_speed_y", nullptr, &extras::g_speed_y},
+                {"camera_invert_x", &extras::g_invert_x, nullptr},
+                {"camera_invert_y", &extras::g_invert_y, nullptr},
+                {"hud_layout", nullptr, &extras::g_hud_place},
+                {"hud_size", nullptr, &extras::g_hud_size},
+                {"hud_opacity", nullptr, &g_hud_opacity},
+                {"skip_logos", &g_skip_logos, nullptr},
                 {"skip_story_intro", &g_skip_story_intro, nullptr},
                 {"show_fps", &g_show_fps, nullptr}},                        // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table

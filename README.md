@@ -88,12 +88,20 @@ The game's **Options** screen (main menu and pause menu) shows a **Y Recomp Sett
 line; press **Y** there (R on the keyboard). **F1**, or **Back + Start** on the controller, opens the same overlay at any time
 (`src/common/menu.cpp`). It works with mouse, keyboard or controller, and the game gets no input while
 it is open. Settings are kept in `settings.toml` beside the exe. **Default**, at the bottom, sets every
-setting of the menu back to what a new install has.
+setting of the menu back to what a new install has. On a controller, LB and RB change the page and B closes the menu.
+
+A wide picture keeps the height of the 4:3 one and gains at the sides (`src/common/wide.cpp`). The game's own 16:9 mode,
+which it replaces, zooms the camera out instead.
 
 | Setting | Applies |
 |---|---|
 | Display mode (fullscreen, borderless, windowed), resolution | at once |
-| Aspect ratio: auto (by resolution), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
+| Aspect ratio: auto (fills the screen, 16:9 to 32:9), widescreen 16:9, standard 4:3 | next start: the game reads it once at boot |
+| Renderer: Direct3D 12, Vulkan or Direct3D 11 | next start |
+| Field of view (80 to 140%), camera speed (20 to 100% of the game's own, which its camera does not go past), camera inversion | at once |
+| HUD layout (edges of a wide picture, or where a 4:3 television has it), size (50 to 150%) and opacity | at once |
+| Hold to skip films: hold A, B or Start for a moment to skip any film | at once |
+| Fast loading: a loading screen closes once the level is loaded, not when its film has run out (under a second instead of six) | at once |
 | Render resolution (50% to 200% of the output), anisotropic filtering, VSync, frame rate limit, frame rate display (the menu also shows the rate right now) | at once |
 | Bloom: Off, Original, High, Very High | at once |
 | Soft focus | at once |
@@ -249,6 +257,8 @@ with `git -C sdk apply ../patches/xboxxberecomp-pop3.patch`):
 | Frame capture lists target size, viewport and raw vertices | Debug aid for the two fixes above. |
 | Startup logo movie skipped (`XBE_SKIP_MOVIES`) | `LOGORP.BIK`, the 13 second logo reel before the title, ends at once. The settings menu has switches for this and the story intro. Set `XBE_SKIP_MOVIES` to a comma list of file name parts to choose the movies yourself: `LOGORP,P3C_010` also skips the story intro after New Game, `none` plays everything. |
 | `widescreen` setting (`app/settings.cpp`) | Forces 16:9 or 4:3 instead of following the output's shape. |
+| The shape of a wide picture is set by the game's code (`app::g_wide_aspect`), and render targets are as wide as it (`app::TargetsAcross`) | A 16:9 picture was drawn on 4:3 targets and stretched, at three quarters of the screen's pixels across. |
+| `xdk/movie_end.h` | Films run to their end at once: skipped by the player, or a loading screen's when the level is loaded. |
 | `D3DDevice_UpdateOverlay` handler | The game's own code wrote video overlay registers the host does not have, and crashed in 4:3 mode. |
 | `XBE_LOG_INFO=1` | Keeps the runtime's info lines in a release build's log. `tools\run.ps1` sets it. |
 | `XBE_BINK_FAST=n` | Test aid: movies step `n` frames at a time, so the 4.5 minute intro ends sooner. |

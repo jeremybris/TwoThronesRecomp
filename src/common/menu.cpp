@@ -25,10 +25,12 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "wide.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
+#include "xdk/d3d8.h"
 
 void KeyboardPad(int port, input::Pad& pad);  // keyboard.cpp
 
@@ -36,6 +38,7 @@ void KeyboardPad(int port, input::Pad& pad);  // keyboard.cpp
 bool g_skip_logos = true;         // the publisher logo reel at startup
 bool g_skip_story_intro = false;  // the story movie after New Game
 bool g_show_fps = false;
+extern uint32_t g_hud_opacity;  // hooks.cpp
 
 
 namespace {
@@ -184,121 +187,138 @@ void DrawMenu(double fps) {
     // the default font is made for a 720 line screen
     ImGui::SetWindowFontScale(std::clamp(io.DisplaySize.y / 720.0f, 1.0f, 3.0f));
 
-    ImGui::SeparatorText("Display");
-    {
-        const char* modes[] = {"Fullscreen", "Borderless", "Windowed"};
-        int mode = int(s.display_mode);
-        if (ImGui::Combo("Display mode", &mode, modes, 3)) {
-            s.display_mode = app::DisplayMode(mode);
-            display = true;
-        }
-        const std::vector<Res>& list = Resolutions();
-        char now[48];
-        if (s.width && s.height) snprintf(now, sizeof(now), "%u x %u", s.width, s.height);
-        else snprintf(now, sizeof(now), "Desktop (%u x %u)", app::Desktop().width, app::Desktop().height);
-        if (ImGui::BeginCombo("Resolution", now)) {
-            if (ImGui::Selectable("Desktop", !s.width)) {
-                s.width = s.height = 0;
+    static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game"};
+    const uint32_t page = extras::PanelTabs(kTabs, 4, ImGui::GetFontSize() * 40);
+    if (page == 0) {
+        ImGui::SeparatorText("Display");
+        {
+            const char* modes[] = {"Fullscreen", "Borderless", "Windowed"};
+            int mode = int(s.display_mode);
+            if (ImGui::Combo("Display mode", &mode, modes, 3)) {
+                s.display_mode = app::DisplayMode(mode);
                 display = true;
             }
-            for (const Res& r : list) {
-                char name[32];
-                snprintf(name, sizeof(name), "%u x %u", r.w, r.h);
-                if (ImGui::Selectable(name, s.width == r.w && s.height == r.h)) {
-                    s.width = r.w;
-                    s.height = r.h;
+            const std::vector<Res>& list = Resolutions();
+            char now[48];
+            if (s.width && s.height) snprintf(now, sizeof(now), "%u x %u", s.width, s.height);
+            else snprintf(now, sizeof(now), "Desktop (%u x %u)", app::Desktop().width, app::Desktop().height);
+            if (ImGui::BeginCombo("Resolution", now)) {
+                if (ImGui::Selectable("Desktop", !s.width)) {
+                    s.width = s.height = 0;
                     display = true;
                 }
+                for (const Res& r : list) {
+                    char name[32];
+                    snprintf(name, sizeof(name), "%u x %u", r.w, r.h);
+                    if (ImGui::Selectable(name, s.width == r.w && s.height == r.h)) {
+                        s.width = r.w;
+                        s.height = r.h;
+                        display = true;
+                    }
+                }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
+            const uint32_t wide_values[] = {0, 1, 2};
+            const char* wide_names[] = {"Auto (fills the screen)", "Widescreen 16:9", "Standard 4:3"};
+            static const uint32_t wide_at_start = s.widescreen;
+            changed |= ValueCombo("Aspect ratio", s.widescreen, wide_values, wide_names, 3);
+            if (s.widescreen != wide_at_start) ImGui::TextDisabled("Aspect ratio changes apply the next time the game starts.");
         }
-        const uint32_t wide_values[] = {0, 1, 2};
-        const char* wide_names[] = {"Auto (by resolution)", "Widescreen 16:9", "Standard 4:3"};
-        static const uint32_t wide_at_start = s.widescreen;
-        changed |= ValueCombo("Aspect ratio", s.widescreen, wide_values, wide_names, 3);
-        if (s.widescreen != wide_at_start) ImGui::TextDisabled("Aspect ratio changes apply the next time the game starts.");
-    }
-
-    ImGui::SeparatorText("Graphics");
-    {
-        const uint32_t scale_values[] = {50, 75, 100, 150, 200};
-        const char* scale_names[] = {"50%", "75%", "100% (output resolution)", "150%", "200%"};
-        changed |= ValueCombo("Render resolution", s.render_percent, scale_values, scale_names, 5);
-        const uint32_t aniso_values[] = {0, 2, 4, 8, 16};
-        const char* aniso_names[] = {"As the game asks", "2x", "4x", "8x", "16x"};
-        changed |= ValueCombo("Anisotropic filtering", s.aniso, aniso_values, aniso_names, 5);
-        // the game's own bloom: its passes drawn at the console's 640x480, or at 2 or 4 times that
-        const uint32_t bloom_values[] = {0, 1, 2, 3};
-        const char* bloom_names[] = {"Off", "Original", "High", "Very High"};
-        changed |= ValueCombo("Bloom", s.bloom, bloom_values, bloom_names, 4);
-        // the game lays a blurred copy of the picture over itself; off leaves that draw out
-        changed |= ImGui::Checkbox("Soft focus", &s.soft_focus);
-        // the game's gamma ramp: the console darkened the shadows on the way to the television
-        changed |= ImGui::Checkbox("Console contrast", &s.console_contrast);
-        ImGui::TextDisabled(s.console_contrast ? "As the console showed it: deep shadows that can hide dark things."
-                                               : "The picture as the game drew it.");
-        changed |= ImGui::Checkbox("VSync", &s.vsync);
-        const uint32_t fps_values[] = {30, 60, 120, 144, app::kFpsCapRefresh, 0};
-        const char* fps_names[] = {"30 (as the console)", "60", "120", "144", "Monitor refresh rate", "Unlimited"};
-        changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 6);
-        // shown only with POP3_FIXED_STEP: the game's speed is then tied to the rate the game asks for
-        if (uint32_t rate = app::TitleRate()) ImGui::TextDisabled("The game runs at %u; a higher limit changes nothing.", rate);
-        // the checkbox keeps the rate on screen during play; the menu itself always shows the rate right now
-        changed |= ImGui::Checkbox("Show frame rate", &g_show_fps);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(now: %.0f fps)", fps);
-    }
-
-    ImGui::SeparatorText("HDR");
-    {
-        changed |= ImGui::Checkbox("HDR output", &s.hdr);
-        int state = gpu::g_hdr_state.load();
-        if (s.hdr && state == gpu::kHdrNoDisplay) {
-            ImGui::TextDisabled("Waiting for HDR: turn on \"Use HDR\" for this display in Windows display settings.");
-        } else if (s.hdr && state == gpu::kHdrOn) {
-            if (int peak = gpu::g_hdr_display_peak.load()) ImGui::TextDisabled("HDR is on. This display reports a peak of %d nits.", peak);
-            else ImGui::TextDisabled("HDR is on.");
-        } else if (s.hdr) {
-            ImGui::TextDisabled("HDR output needs the Direct3D 12 renderer.");
+        ImGui::SeparatorText("HDR");
+        {
+            changed |= ImGui::Checkbox("HDR output", &s.hdr);
+            int state = gpu::g_hdr_state.load();
+            if (s.hdr && state == gpu::kHdrNoDisplay) {
+                ImGui::TextDisabled("Waiting for HDR: turn on \"Use HDR\" for this display in Windows display settings.");
+            } else if (s.hdr && state == gpu::kHdrOn) {
+                if (int peak = gpu::g_hdr_display_peak.load()) ImGui::TextDisabled("HDR is on. This display reports a peak of %d nits.", peak);
+                else ImGui::TextDisabled("HDR is on.");
+            } else if (s.hdr) {
+                ImGui::TextDisabled("HDR output needs the Direct3D 12 renderer.");
+            }
+            // sliders write the setting while dragged and the file once let go
+            ImGui::BeginDisabled(!s.hdr);
+            int paper = int(s.hdr_paper_white), peak = int(s.hdr_peak);
+            if (ImGui::SliderInt("Paper white", &paper, 80, 500, "%d nits", ImGuiSliderFlags_AlwaysClamp)) s.hdr_paper_white = uint32_t(paper);
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            if (ImGui::SliderInt("Peak brightness", &peak, 400, 4000, "%d nits", ImGuiSliderFlags_AlwaysClamp)) s.hdr_peak = uint32_t(peak);
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::EndDisabled();
         }
-        // sliders write the setting while dragged and the file once let go
-        ImGui::BeginDisabled(!s.hdr);
-        int paper = int(s.hdr_paper_white), peak = int(s.hdr_peak);
-        if (ImGui::SliderInt("Paper white", &paper, 80, 500, "%d nits", ImGuiSliderFlags_AlwaysClamp)) s.hdr_paper_white = uint32_t(paper);
-        changed |= ImGui::IsItemDeactivatedAfterEdit();
-        if (ImGui::SliderInt("Peak brightness", &peak, 400, 4000, "%d nits", ImGuiSliderFlags_AlwaysClamp)) s.hdr_peak = uint32_t(peak);
-        changed |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::EndDisabled();
-    }
-
-    ImGui::SeparatorText("Language");
-    {
-        // the console's language, which the game reads at boot; one the game has no files for stays in the list as a
-        // placeholder and plays in English
-        static const uint32_t language_at_start = s.language;
-        static std::string names[app::kLanguageCount];
-        const char* shown[app::kLanguageCount];
-        for (uint32_t i = 0; i < app::kLanguageCount; i++) {
-            const app::Language& l = app::kLanguages[i];
-            if (names[i].empty()) names[i] = l.in_game ? l.name : std::string(l.name) + " (not in this game)";
-            shown[i] = names[i].c_str();
+    } else if (page == 1) {
+        ImGui::SeparatorText("Graphics");
+        {
+            changed |= extras::RendererRow();
+            const uint32_t scale_values[] = {50, 75, 100, 150, 200};
+            const char* scale_names[] = {"50%", "75%", "100% (output resolution)", "150%", "200%"};
+            changed |= ValueCombo("Render resolution", s.render_percent, scale_values, scale_names, 5);
+            const uint32_t aniso_values[] = {0, 2, 4, 8, 16};
+            const char* aniso_names[] = {"As the game asks", "2x", "4x", "8x", "16x"};
+            changed |= ValueCombo("Anisotropic filtering", s.aniso, aniso_values, aniso_names, 5);
+            // the game's own bloom: its passes drawn at the console's 640x480, or at 2 or 4 times that
+            const uint32_t bloom_values[] = {0, 1, 2, 3};
+            const char* bloom_names[] = {"Off", "Original", "High", "Very High"};
+            changed |= ValueCombo("Bloom", s.bloom, bloom_values, bloom_names, 4);
+            // the game lays a blurred copy of the picture over itself; off leaves that draw out
+            changed |= ImGui::Checkbox("Soft focus", &s.soft_focus);
+            // the game's gamma ramp: the console darkened the shadows on the way to the television
+            changed |= ImGui::Checkbox("Console contrast", &s.console_contrast);
+            ImGui::TextDisabled(s.console_contrast ? "As the console showed it: deep shadows that can hide dark things."
+                                                   : "The picture as the game drew it.");
+            changed |= ImGui::Checkbox("VSync", &s.vsync);
+            const uint32_t fps_values[] = {30, 60, 120, 144, app::kFpsCapRefresh, 0};
+            const char* fps_names[] = {"30 (as the console)", "60", "120", "144", "Monitor refresh rate", "Unlimited"};
+            changed |= ValueCombo("Frame rate limit", s.fps_cap, fps_values, fps_names, 6);
+            // shown only with POP3_FIXED_STEP: the game's speed is then tied to the rate the game asks for
+            if (uint32_t rate = app::TitleRate()) ImGui::TextDisabled("The game runs at %u; a higher limit changes nothing.", rate);
+            // the checkbox keeps the rate on screen during play; the menu itself always shows the rate right now
+            changed |= ImGui::Checkbox("Show frame rate", &g_show_fps);
+            ImGui::SameLine();
+            ImGui::TextDisabled("(now: %.0f fps)", fps);
         }
-        int at = int(s.language < app::kLanguageCount ? s.language : 0);
-        if (ImGui::Combo("Game language", &at, shown, int(app::kLanguageCount), int(app::kLanguageCount))) {
-            s.language = uint32_t(at);
+    } else if (page == 2) {
+        ImGui::SeparatorText("Camera");
+        changed |= extras::CameraRows();
+        ImGui::SeparatorText("HUD");
+        changed |= extras::HudRows();
+        // in steps of 5%, so that a controller crosses it quickly
+        int opacity = int(std::min(g_hud_opacity, 100u)) / 5;
+        char text[16];
+        snprintf(text, sizeof(text), "%d%%%%", opacity * 5);
+        if (ImGui::SliderInt("HUD opacity", &opacity, 0, 20, text, ImGuiSliderFlags_NoInput)) {
+            g_hud_opacity = uint32_t(std::clamp(opacity, 0, 20) * 5);
             changed = true;
         }
-        if (!app::kLanguages[s.language].in_game) ImGui::TextDisabled("The game has no files for this language: it plays in English.");
-        else if (s.language != language_at_start) ImGui::TextDisabled("Language changes apply the next time the game starts.");
-    }
-
-    ImGui::SeparatorText("Movies");
-    {
-        static const bool logos_at_start = g_skip_logos, intro_at_start = g_skip_story_intro;
-        changed |= ImGui::Checkbox("Skip startup logos", &g_skip_logos);
-        changed |= ImGui::Checkbox("Skip story intro after New Game", &g_skip_story_intro);
-        if (g_skip_logos != logos_at_start || g_skip_story_intro != intro_at_start)
-            ImGui::TextDisabled("Movie changes apply the next time the game starts.");
+    } else {
+        ImGui::SeparatorText("Language");
+        {
+            // the console's language, which the game reads at boot; one the game has no files for stays in the list as a
+            // placeholder and plays in English
+            static const uint32_t language_at_start = s.language;
+            static std::string names[app::kLanguageCount];
+            const char* shown[app::kLanguageCount];
+            for (uint32_t i = 0; i < app::kLanguageCount; i++) {
+                const app::Language& l = app::kLanguages[i];
+                if (names[i].empty()) names[i] = l.in_game ? l.name : std::string(l.name) + " (not in this game)";
+                shown[i] = names[i].c_str();
+            }
+            int at = int(s.language < app::kLanguageCount ? s.language : 0);
+            if (ImGui::Combo("Game language", &at, shown, int(app::kLanguageCount), int(app::kLanguageCount))) {
+                s.language = uint32_t(at);
+                changed = true;
+            }
+            if (!app::kLanguages[s.language].in_game) ImGui::TextDisabled("The game has no files for this language: it plays in English.");
+            else if (s.language != language_at_start) ImGui::TextDisabled("Language changes apply the next time the game starts.");
+        }
+        ImGui::SeparatorText("Movies");
+        {
+            changed |= extras::FilmRows();
+            static const bool logos_at_start = g_skip_logos, intro_at_start = g_skip_story_intro;
+            changed |= ImGui::Checkbox("Skip startup logos", &g_skip_logos);
+            changed |= ImGui::Checkbox("Skip story intro after New Game", &g_skip_story_intro);
+            if (g_skip_logos != logos_at_start || g_skip_story_intro != intro_at_start)
+                ImGui::TextDisabled("Movie changes apply the next time the game starts.");
+        }
     }
 
     ImGui::Separator();
@@ -325,6 +345,8 @@ void DrawMenu(double fps) {
         s.hdr_paper_white = d.hdr_paper_white;
         s.hdr_peak = d.hdr_peak;
         g_show_fps = false;
+        g_hud_opacity = 100;
+        extras::Defaults();
         g_skip_logos = true;
         g_skip_story_intro = false;
         display = true;
@@ -344,9 +366,10 @@ void DrawMenu(double fps) {
         quit_focus = false;
         if (ImGui::Button("No")) quit_asked = false;
     }
-    ImGui::TextDisabled("F1 or Back + Start opens and closes this menu; so does Y on the Options screen");
+    ImGui::TextDisabled("LB / RB: page   B: close   F1, Back + Start or Y on the Options screen: open");
     ImGui::End();
 
+    if (extras::PanelClosed()) open = false;
     if (display) app::ApplyDisplay();
     if (changed || display) app::Save();
     if (!open) Toggle();
@@ -413,6 +436,10 @@ bool MenuMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resul
 
 // GameInfo::ui: inside the ImGui frame
 void MenuUi(double fps) {
+    extras::WideFrame(app::Get().widescreen == 0);
+    // the game lays its flat 2D out for 16:9 by itself: on another shape it is narrowed, or widened, from there
+    d3d::State().squeeze_x = app::Widescreen() ? (4.0f / 3.0f) / extras::Wider() : 1.0f;
+    extras::DrawPrompt();
     g_options_page = OptionsPageUp();
     ImGuiIO& io = ImGui::GetIO();
     bool open = g_open.load();
@@ -433,6 +460,7 @@ void MenuUi(double fps) {
 // GameInfo::pad: the keyboard and test script, then the menu's own use of the controller
 void GamePad(int port, input::Pad& pad) {
     KeyboardPad(port, pad);
+    extras::ScriptPad(port, pad);
     if (port != 0) return;
     static bool held = false, y_held = false;
     bool both = (pad.buttons & (kStart | kBack)) == (kStart | kBack);
@@ -443,7 +471,15 @@ void GamePad(int port, input::Pad& pad) {
     bool y_opens = y && !y_held && g_options_page.load() && !g_open.load();
     if (y_opens) Toggle();
     y_held = y;
-    if (g_open.load() || both || y_opens) {
+    if (g_open.load()) extras::PanelPad(pad);
+    extras::Pad(port, pad);
+    // and after the menu has closed until every button is let go: the press that closed it is not one for the game
+    static bool settle = false;
+    bool pressed = pad.buttons != 0;
+    for (uint8_t v : pad.analog) pressed |= v > 0x40;
+    if (g_open.load() || both || y_opens) settle = true;
+    else if (!pressed) settle = false;
+    if (settle) {
         bool connected = pad.connected;
         pad = input::Pad{};
         pad.connected = connected;
