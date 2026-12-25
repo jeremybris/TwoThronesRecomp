@@ -122,12 +122,11 @@ passes: Original is the console's (the work surface is 640x480), High twice that
 leaves out the draw that adds the result. The same setting sizes the game's soft focus passes.
 
 Soft focus is a second effect of the game's: a small blurred copy of the picture blended over it by alpha, for
-a hazy look. Turning it off leaves out that draw and the picture stays sharp. It is on by default. The setting
+a hazy look. Turning it off leaves out that draw and the picture stays sharp. It is off by default. The setting
 comes from the Sands of Time port, like Console contrast below.
 
 Console contrast shows the game's gamma ramp, which darkens the shadows (level 16 becomes 7, 64 becomes 58) the
-way the console did on its way to a television. It is off by default, which shows the picture as the game drew
-it; before this setting existed the ramp was always applied. The setting comes from the Sands of Time port
+way the console did on its way to a television. It is on by default; off shows the picture as the game drew it. The setting comes from the Sands of Time port
 (jeremybris/PrinceOfPersia-SoT-Recompiled), where the game sets the same ramp.
 
 Depth precision: the game's vertex programs take the viewport's scale and offset from their own constants

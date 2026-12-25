@@ -239,9 +239,9 @@ index 9c1f9e5..e635e7a 100644
 +    // POP3 port patch: the title's bloom. 0 off, 1 at the console's resolution, 2 at twice that, 3 at four times
 +    uint32_t bloom = 3;
 +    // POP3 port patch: the title's gamma ramp is shown (the console's contrast); off, the picture as it was drawn
-+    bool console_contrast = false;
++    bool console_contrast = true;
 +    // POP3 port patch: the title's soft focus, a blurred copy of the picture blended over it
-+    bool soft_focus = true;
++    bool soft_focus = false;
 +    // POP3 port patch: the console's language, an index into kLanguages; the title reads it at boot and shows its own
 +    // text and voices in it. The first start takes the computer's language, later ones what the settings file holds.
 +    uint32_t language = 0;

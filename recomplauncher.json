@@ -362,7 +362,7 @@
         }
       ],
       "defaults": {
-        "soft_focus": "true"
+        "soft_focus": "false"
       }
     },
     {
@@ -385,7 +385,7 @@
         }
       ],
       "defaults": {
-        "console_contrast": "false"
+        "console_contrast": "true"
       }
     },
     {
