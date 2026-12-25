@@ -41,6 +41,7 @@ cp "$out/TwoThrones" "$out/libdxcompiler.so" "$out/libdxil.so" "$stage/"
 cp -r "$out/compiler/xbe_recomp" "$out/compiler/config" "$out/compiler/include" "$out/compiler/xdk" "$stage/compiler/"
 # recomplauncher.json at the top of the package, beside the executable, as in the Windows zip: RecompLauncher reads it there
 cp "$src/README.md" "$src/sdk/THIRD_PARTY.txt" "$src/recomplauncher.json" "$stage/"
+cp -r "$src/mods" "$stage/"  # for the menu's Mods page
 strip "$stage/TwoThrones" "$stage/compiler/xbe_recomp"
 tar -C "$stage" -czf "$src/$name.tar.gz" .
 ls -la "$src/$name.tar.gz"

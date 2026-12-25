@@ -25,6 +25,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "mods.h"
 #include "wide.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -187,8 +188,8 @@ void DrawMenu(double fps) {
     // the default font is made for a 720 line screen
     ImGui::SetWindowFontScale(std::clamp(io.DisplaySize.y / 720.0f, 1.0f, 3.0f));
 
-    static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game"};
-    const uint32_t page = extras::PanelTabs(kTabs, 4, ImGui::GetFontSize() * 40);
+    static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game", "Mods"};
+    const uint32_t page = extras::PanelTabs(kTabs, 5, ImGui::GetFontSize() * 40);
     if (page == 0) {
         ImGui::SeparatorText("Display");
         {
@@ -289,6 +290,9 @@ void DrawMenu(double fps) {
             g_hud_opacity = uint32_t(std::clamp(opacity, 0, 20) * 5);
             changed = true;
         }
+    } else if (page == 4) {
+        ImGui::SeparatorText("Mods");
+        changed |= mods::Page(ImGui::GetFontSize() * 40);
     } else {
         ImGui::SeparatorText("Language");
         {

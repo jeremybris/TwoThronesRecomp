@@ -1,5 +1,10 @@
+#include <string>
+
+#include <toml++/toml.hpp>
+
 #include "app/app.h"
 #include "core/log.h"
+#include "mods.h"
 #include "wide.h"
 
 // menu.cpp: the recomp settings menu
@@ -15,7 +20,26 @@ extern bool g_skip_logos, g_skip_story_intro, g_show_fps;
 static void Init() {
     LOGR("Port: v" GAME_VERSION);
     MenuInit();
+    mods::Init();
 }
+
+// [mods] enabled in the settings file
+static void LoadMods(const void* table) {
+    mods::g_enabled = (*static_cast<const toml::table*>(table))["mods"]["enabled"].value_or(std::string());
+}
+static void SaveMods(void* table) {
+    static_cast<toml::table*>(table)->insert_or_assign("mods", toml::table{{"enabled", mods::g_enabled}});
+}
+
+// the mods that change what weapons take: the same change is in src/game/hooks.cpp
+bool g_weapons_last = false;
+const mods::Game mods::kGame = {
+    .name = "T2T",
+    .archive = "pop3.bf",
+    .natives = {{0x3207CBB5, 0xC93269E9B191E955, &g_weapons_last},   // unbreakable_weapons_T2T
+                {0xB40000E5, 0xEDB7F88AC5D5C9A1, &g_weapons_last}},
+    .collections = {"The Two Thrones Essential Fixes"},
+};
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
@@ -40,8 +64,8 @@ const app::GameInfo app::kGame = {
                 {"skip_logos", &g_skip_logos, nullptr},
                 {"skip_story_intro", &g_skip_story_intro, nullptr},
                 {"show_fps", &g_show_fps, nullptr}},                        // game settings kept in the settings file
-    .load = nullptr,                      // reads more from the settings file's toml::table
-    .save = nullptr,                      // writes more into it
+    .load = LoadMods,                     // reads more from the settings file's toml::table
+    .save = SaveMods,                     // writes more into it
     .init = Init,                      // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = MenuWindow,                    // the game window is up

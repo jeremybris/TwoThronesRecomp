@@ -156,6 +156,16 @@ added to a seed already there. Copy them to the `seed` folder of this repository
 A seed stays good until the SDK's shader generator changes; entries it no longer matches are skipped. Direct3D 12
 only: the Vulkan and Direct3D 11 renderers have no shader cache.
 
+Mods: the menu's Mods page lists the PoP Mod Manager's `.jtmod` files made for The Two Thrones, in the `mods` folder beside the
+program: each is turned on or off for the next start (all are off at first), and a button opens the folder. The game's
+own files are never changed: the parts a mod replaces are put together in memory as the game starts
+(`src/common/mods.cpp`). Mods are made from the PC version. Those that change the game's objects work here; the ones
+that replace scripts, which the Xbox version has built into the program, or bring models, animations or whole new
+files in the PC version's format can't be used, and the page says why. "Unbreakable Weapons" changes scripts too, and
+works because the port has the same change of its own. Included, by Simulatte (the first with dekamaru), from
+[SimulattePoPMods](https://github.com/kaminoer/SimulattePoPMods): The Two Thrones Essential Fixes (in part: without its
+changes to scripts and models), Blood for sand enemies, Tower Springboard Fix and Unbreakable Weapons.
+
 The log's first line gives the port's version (`Port: v0.1.11`), so a report shows which release wrote it.
 `version.txt` holds it; `release.bat <version>` sets it and rebuilds.
 

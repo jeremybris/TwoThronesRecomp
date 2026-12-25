@@ -217,7 +217,7 @@ index 1d3bbdb..59b560d 100644
 +    endif()
  endfunction()
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..5b1d2e7 100644
+index 9c1f9e5..e635e7a 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -1,4 +1,6 @@
@@ -277,7 +277,7 @@ index 9c1f9e5..5b1d2e7 100644
  Settings& Get();
  void Load();
  void Save();
-@@ -49,12 +91,38 @@ struct Mode {
+@@ -49,12 +91,39 @@ struct Mode {
      uint32_t width, height;
  };
  Mode Desktop();
@@ -301,6 +301,7 @@ index 9c1f9e5..5b1d2e7 100644
 +inline float TargetsAcross() { return (std::max)(1.0f, FrameAspect() / (4.0f / 3.0f)); }
  
  std::filesystem::path ExeDir();
++void OpenFolder(const std::filesystem::path& folder);  // in the computer's file manager; returns at once
 +// POP3 port patch, for launchers: all of these are off unless asked for.
 +// --name=value or --name value on the command line; empty when not given
 +std::wstring Argument(const wchar_t* name);
@@ -316,7 +317,7 @@ index 9c1f9e5..5b1d2e7 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -68,6 +136,12 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+@@ -68,6 +137,12 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
  bool PrepareGameCode(const GameFiles& game);
  int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
  void* Window();  // HWND
@@ -329,7 +330,7 @@ index 9c1f9e5..5b1d2e7 100644
  // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
  bool OpenSplash();        // window thread, at launch; false without one, and the game window opens at once
  void SplashFirstFrame();  // the game's first Swap: waits out the splash's minimum, then opens the game window
-@@ -115,5 +189,11 @@ extern const GameInfo kGame;
+@@ -115,5 +190,11 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -738,13 +739,14 @@ index a7ddee4..9fd55b3 100644
                          L" is a different release of the game than this build was made from, and will most likely "
                          L"crash.\n\nStart it anyway?";
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..5d1472c 100644
+index cdd9cdb..afacbb5 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
-@@ -7,11 +7,15 @@
+@@ -7,11 +7,16 @@
  #endif
  #include <windows.h>
  #include <dbghelp.h>
++#include <objbase.h>
 +#include <shellapi.h>
 +#include <tlhelp32.h>
  #include <timeapi.h>
@@ -757,7 +759,7 @@ index cdd9cdb..5d1472c 100644
  #include <cwchar>
  #include <thread>
  
-@@ -19,6 +23,7 @@
+@@ -19,6 +24,7 @@
  #include <backends/imgui_impl_win32.h>
  
  #include "app/app.h"
@@ -765,7 +767,7 @@ index cdd9cdb..5d1472c 100644
  #include "core/input.h"
  #include "core/log.h"
  #include "gpu/backend.h"
-@@ -49,7 +54,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+@@ -49,7 +55,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
          }
          kernel::LogGuestStack(*t->ctx, 256);
      }
@@ -774,7 +776,23 @@ index cdd9cdb..5d1472c 100644
      CreateDirectoryW(dir.c_str(), nullptr);
      SYSTEMTIME t;
      GetLocalTime(&t);
-@@ -179,6 +184,64 @@ std::filesystem::path ExeDir() {
+@@ -173,12 +179,80 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+ 
+ }  // namespace
+ 
++void OpenFolder(const std::filesystem::path& folder) {
++    LOGR("opening the folder %ls", folder.c_str());
++    std::thread([folder] {   // the shell may run messages while it works: not on the renderer's thread
++        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
++        const auto r = reinterpret_cast<intptr_t>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
++        if (r <= 32) LOGW("the folder could not be opened (%d)", int(r));
++        if (com) CoUninitialize();
++    }).detach();
++}
++
+ std::filesystem::path ExeDir() {
+     wchar_t p[MAX_PATH];
+     GetModuleFileNameW(nullptr, p, MAX_PATH);
      return std::filesystem::path(p).parent_path();
  }
  
@@ -839,7 +857,7 @@ index cdd9cdb..5d1472c 100644
  int Instance() {
      static const int n = [] {
          const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
-@@ -220,11 +283,183 @@ uint32_t RefreshRate() {
+@@ -220,11 +294,183 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -1023,7 +1041,7 @@ index cdd9cdb..5d1472c 100644
      auto now = clock::now();
      if (!cap) {
          next = now;
-@@ -261,7 +496,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -261,7 +507,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -1032,7 +1050,7 @@ index cdd9cdb..5d1472c 100644
      app::Load();
      if (app::kGame.init) app::kGame.init();
      if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-@@ -270,6 +505,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -270,6 +516,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      app::GameFiles game;
      if (!app::FindGame(game)) return 1;
      if (!app::PrepareGameCode(game)) return 1;
@@ -1040,7 +1058,7 @@ index cdd9cdb..5d1472c 100644
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
  
-@@ -304,7 +540,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -304,7 +551,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
@@ -1051,10 +1069,10 @@ index cdd9cdb..5d1472c 100644
          return 1;
 diff --git a/runtime/app/main_linux.cpp b/runtime/app/main_linux.cpp
 new file mode 100644
-index 0000000..3836d37
+index 0000000..8abc942
 --- /dev/null
 +++ b/runtime/app/main_linux.cpp
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,711 @@
 +// POP3 port patch (Linux): the host on Linux, in place of main.cpp, system_info.cpp, splash.cpp and handover.cpp. The
 +// window is SDL's and its events are read on the main thread; the renderer is Vulkan. There is no boot splash, and
 +// an image that starts another takes its place in the same process slot (kernel::Relaunch), so nothing is handed over.
@@ -1066,6 +1084,8 @@ index 0000000..3836d37
 +#include <unistd.h>
 +
 +#include <algorithm>
++#include <cstdio>
++#include <cctype>
 +#include <atomic>
 +#include <chrono>
 +#include <clocale>
@@ -1311,6 +1331,19 @@ index 0000000..3836d37
 +}  // namespace
 +
 +const std::vector<std::string>& ArgList() { return g_args; }
++
++void OpenFolder(const std::filesystem::path& folder) {
++    std::string url = "file://";
++    for (unsigned char c : folder.string()) {
++        char hex[4];
++        if (std::isalnum(c) || std::strchr("/-_.~", c)) url += char(c);
++        else url += (std::snprintf(hex, sizeof hex, "%%%02X", c), hex);
++    }
++    LOGR("opening the folder %s", folder.string().c_str());
++    std::thread([url] {
++        if (!SDL_OpenURL(url.c_str())) LOGW("the folder could not be opened: %s", SDL_GetError());
++    }).detach();
++}
 +
 +std::filesystem::path ExeDir() {
 +    static const std::filesystem::path dir = [] {
@@ -5175,10 +5208,15 @@ index 46ff931..72c5d8b 100644
          error = "cannot open the file";
          return false;
 diff --git a/runtime/kernel/files.cpp b/runtime/kernel/files.cpp
-index cee63cb..a4db493 100644
+index cee63cb..a84bb51 100644
 --- a/runtime/kernel/files.cpp
 +++ b/runtime/kernel/files.cpp
-@@ -5,7 +5,9 @@
+@@ -1,3 +1,4 @@
++#include <memory>
+ #include <algorithm>
+ #include <cctype>
+ #include <chrono>
+@@ -5,7 +6,9 @@
  #include <filesystem>
  #include <fstream>
  #include <map>
@@ -5188,7 +5226,7 @@ index cee63cb..a4db493 100644
  #include "kernel/disc.h"
  #include "kernel/kernel.h"
  #include "kernel/exports.h"
-@@ -26,6 +28,18 @@ std::string Upper(std::string s) {
+@@ -26,6 +29,18 @@ std::string Upper(std::string s) {
      return s;
  }
  
@@ -5207,7 +5245,64 @@ index cee63cb..a4db493 100644
  std::string Normalize(std::string p) {
      std::replace(p.begin(), p.end(), '/', '\\');
      std::string out;
-@@ -299,12 +313,18 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+@@ -71,6 +86,7 @@ struct File : Object {
+     std::string xbox;
+     FILE* fp = nullptr;
+     const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
++    std::shared_ptr<const FileOverlay> over;  // some of its bytes replaced (SetFileOverlay)
+     bool dir = false;
+     uint64_t pos = 0;
+     std::vector<fs::directory_entry> entries;
+@@ -107,6 +123,11 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
+     W32(out + 0x30, dir ? 0x10 : 0x80);  // FILE_ATTRIBUTE_DIRECTORY or NORMAL
+ }
+ 
++void SetNetworkSize(uint32_t out, uint64_t size) {
++    W64(out + 0x20, (size + 0xFFF) & ~0xFFFull);
++    W64(out + 0x28, size);
++}
++
+ void FillNetworkInfo(uint32_t out, const fs::path& p) {
+     std::error_code ec;
+     bool dir = fs::is_directory(p, ec);
+@@ -277,9 +298,31 @@ uint32_t Unmapped(const std::string& name) {
+     return Normalize(name).find('\\') == std::string::npos ? kObjectNameNotFound : kObjectPathNotFound;
+ }
+ 
++std::shared_ptr<const FileOverlay> (*g_overlay)(const std::string&) = nullptr;
++std::shared_ptr<const FileOverlay> OverlayFor(const std::string& name, uint32_t root) {
++    if (!g_overlay) return nullptr;
++    std::string lower = name;
++    if (root)
++        if (auto f = FileFromHandle(root)) lower = f->xbox + "\\" + name;
++    for (char& ch : lower) ch = char(std::tolower(uint8_t(ch)));
++    return g_overlay(lower);
++}
++// done bytes were read at pos of the asked ones: the replaced ones put over them; returns the bytes there are now
++size_t Overlaid(const FileOverlay& over, uint64_t pos, uint8_t* out, size_t done, size_t asked) {
++    const size_t n = pos < over.size ? size_t(std::min<uint64_t>(asked, over.size - pos)) : 0;
++    if (n > done) std::memset(out + done, 0, n - done);
++    auto it = over.pieces.upper_bound(pos);
++    if (it != over.pieces.begin()) --it;
++    for (; it != over.pieces.end() && it->first < pos + n; ++it) {
++        const uint64_t from = std::max(pos, it->first), to = std::min<uint64_t>(pos + n, it->first + it->second.size());
++        if (from < to) std::memcpy(out + (from - pos), it->second.data() + (from - it->first), size_t(to - from));
++    }
++    return n;
++}
++
+ // the disc image is read only: nothing on it is created, replaced or written
+ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t handle_out, uint32_t iosb, uint32_t disposition,
+-                    uint32_t options) {
++                    uint32_t options, std::shared_ptr<const FileOverlay> over) {
+     if (!e && (disposition == 1 || disposition == 4)) {  // FILE_OPEN or FILE_OVERWRITE need an existing file
+         LOG_FIRST(200, "missing %s", name.c_str());
+         IoStatus(iosb, kObjectNameNotFound, 5);
+@@ -296,17 +339,51 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+     auto f = std::make_shared<File>();
+     f->xbox = Normalize(name);
+     f->entry = e;
++    if (!e->dir) f->over = std::move(over);
      f->dir = e->dir;
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, 1);
@@ -5225,8 +5320,50 @@ index cee63cb..a4db493 100644
 +
  std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle) { return Resolve(xbox_path, root_handle).host; }
  
++void SetFileOverlay(std::shared_ptr<const FileOverlay> (*overlay)(const std::string&)) { g_overlay = overlay; }
++
++uint64_t GameFileSize(const std::string& xbox_path) {
++    Target t = Resolve(xbox_path, 0);
++    if (t.disc) return t.entry && !t.entry->dir ? t.entry->size : 0;
++    std::error_code ec;
++    if (t.host.empty() || !fs::is_regular_file(t.host, ec)) return 0;
++    const uint64_t size = fs::file_size(t.host, ec);
++    return ec ? 0 : size;
++}
++
++uint32_t ReadGameFileAt(const std::string& xbox_path, uint64_t pos, void* out, uint32_t size) {
++    Target t = Resolve(xbox_path, 0);
++    if (t.disc) return t.entry && !t.entry->dir ? uint32_t(MountedDisc()->Read(*t.entry, pos, out, size)) : 0;
++    // kept open by the thread: a caller reads many pieces of the same file
++    thread_local std::string opened;
++    thread_local std::ifstream f;
++    if (opened != t.host) {
++        f = std::ifstream(t.host, std::ios::binary);
++        opened = t.host;
++    }
++    f.clear();
++    if (!f.seekg(std::streamoff(pos))) return 0;
++    f.read(static_cast<char*>(out), size);
++    return uint32_t(f.gcount());
++}
++
  bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
-@@ -422,6 +442,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+     Target t = Resolve(xbox_path, 0);
+     if (t.disc) {
+@@ -328,7 +405,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+     uint32_t root;
+     std::string name = ObjectName(attrs, &root);
+     Target t = Resolve(name, root);
+-    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
++    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options, OverlayFor(name, root));
+     const std::string& host = t.host;
+     if (host.empty()) {
+         LOGW("NtCreateFile: no mapping for %s", name.c_str());
+@@ -419,9 +496,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+     f->host = host;
+     f->xbox = Normalize(name);
+     f->fp = fp;
++    if (disposition == 1 || disposition == 3) f->over = OverlayFor(name, root);
      f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, info);
@@ -5234,11 +5371,75 @@ index cee63cb..a4db493 100644
      LOG_FIRST(400, "open %s", name.c_str());
      return kSuccess;
  }
+@@ -432,7 +511,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+     uint32_t root;
+     std::string name = ObjectName(attrs, &root);
+     Target t = Resolve(name, root);
+-    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
++    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options, OverlayFor(name, root));
+     const std::string& host = t.host;
+     std::error_code ec;
+     if (host.empty() || !fs::exists(host, ec)) {
+@@ -448,6 +527,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+         f->fp = std::fopen(host.c_str(), "r+b");
+         if (!f->fp) f->fp = std::fopen(host.c_str(), "rb");
+         if (!f->fp) return kAccessDenied;
++        f->over = OverlayFor(name, root);
+     }
+     (void)options;
+     W32(handle_out, NewHandle(f));
+@@ -474,7 +554,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
+     uint32_t h = a[0], event = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
+     auto f = FileFromHandle(h);
+     if (!f || (!f->fp && !f->entry)) return kInvalidHandle;
+-    if (write && f->entry) return kAccessDenied;
++    if (write && (f->entry || f->over)) return kAccessDenied;
+     ResetEvent(*f);
+     std::lock_guard<std::mutex> lock(f->io);
+     uint64_t pos = Offset(*f, off);
+@@ -486,6 +566,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
+         size_t done = f->entry ? MountedDisc()->Read(*f->entry, pos + n, HostPtr(at), chunk)
+                       : write  ? std::fwrite(HostPtr(at), 1, chunk, f->fp)
+                                : std::fread(HostPtr(at), 1, chunk, f->fp);
++        if (f->over) done = Overlaid(*f->over, pos + n, static_cast<uint8_t*>(HostPtr(at)), done, chunk);
+         n += uint32_t(done);
+         if (done < chunk) break;
+     }
+@@ -511,6 +592,7 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
+         std::fflush(f->fp);
+         size = fs::file_size(f->host, ec);
+     }
++    if (f->over) size = f->over->size;
+     std::memset(HostPtr(out), 0, len);
+     switch (cls) {
+         case 4: {  // FileBasicInformation
+@@ -534,6 +616,7 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
+         case 34:  // FileNetworkOpenInformation
+             if (f->entry) FillNetworkInfo(out, *f->entry);
+             else FillNetworkInfo(out, f->host);
++            if (f->over) SetNetworkSize(out, size);
+             IoStatus(iosb, kSuccess, 0x38);
+             return kSuccess;
+         case 22:  // FileModeInformation
+@@ -684,6 +767,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
+     }
+     if (t.disc) FillNetworkInfo(a[1], *t.entry);
+     else FillNetworkInfo(a[1], t.host);
++    if (auto over = OverlayFor(name, R32(a[0]))) SetNetworkSize(a[1], over->size);
+     return kSuccess;
+ }
+ 
 diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
-index 163ea09..f3050f7 100644
+index 163ea09..a2b92bc 100644
 --- a/runtime/kernel/kernel.h
 +++ b/runtime/kernel/kernel.h
-@@ -186,6 +186,8 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir);
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <map>
+ #include <array>
+ #include <atomic>
+ #include <condition_variable>
+@@ -186,9 +187,23 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir);
  bool CreateSymbolicLink(const std::string& link, const std::string& target);
  bool DeleteSymbolicLink(const std::string& link);
  std::string QuerySymbolicLink(const std::string& link);
@@ -5247,6 +5448,21 @@ index 163ea09..f3050f7 100644
  std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle);  // host path or empty
  bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out);  // from a host folder or the disc image
  
++// a game file read with some of its bytes replaced, and more after its end (a game's mods): the file itself is never
++// written. pieces: by offset, not overlapping; size: the file's as the game sees it. The game's reads only.
++struct FileOverlay {
++    uint64_t size = 0;
++    std::map<uint64_t, std::vector<uint8_t>> pieces;
++};
++// asked as each file is opened, with its name in lower case; null leaves the file as it is
++void SetFileOverlay(std::shared_ptr<const FileOverlay> (*overlay)(const std::string& xbox_path));
++// a part of a game file as it is on the disc, and the file's size (0: not there); any thread
++uint32_t ReadGameFileAt(const std::string& xbox_path, uint64_t pos, void* out, uint32_t size);
++uint64_t GameFileSize(const std::string& xbox_path);
++
+ // boot
+ bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::string& game_dir, const std::string& data_dir);
+ [[noreturn]] void Shutdown(int code);
 diff --git a/runtime/kernel/memory.cpp b/runtime/kernel/memory.cpp
 index 12fa1a7..84db15c 100644
 --- a/runtime/kernel/memory.cpp

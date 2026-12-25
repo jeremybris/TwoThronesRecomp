@@ -237,3 +237,15 @@ X86_FUNC(sub_000C2520) { extras::LoadingDone(ctx, base, __imp__sub_000C2520); }
 // a stick as the scripts read it, -1 to 1 across and up, to [esi]
 X86_EXTERN_FUNC(__imp__sub_000D7BC0);
 X86_FUNC(sub_000D7BC0) { extras::StickValue(ctx, base, ctx.esi, 0x5DE5DC, __imp__sub_000D7BC0); }
+
+// sub_002CCD90 takes its argument off what is left of a weapon and says whether it is worn out. A mod that makes weapons
+// last (game_info.cpp) has it take nothing.
+extern bool g_weapons_last;
+X86_EXTERN_FUNC(__imp__sub_002CCD90);
+X86_FUNC(sub_002CCD90) {
+    if (g_weapons_last) {
+        W32(ctx.esp + 4, 0);
+        LOG_FIRST(3, "mods: a weapon struck and took no wear");
+    }
+    __imp__sub_002CCD90(ctx, base);
+}
