@@ -156,7 +156,7 @@ A seed stays good until the SDK's shader generator changes; entries it no longer
 only: the Vulkan and Direct3D 11 renderers have no shader cache.
 
 Mods: the menu's Mods page lists the PoP Mod Manager's `.jtmod` files made for The Two Thrones, in the `mods` folder beside the
-program: each is turned on or off for the next start (all are off at first), and a button opens the folder. The game's
+program: each is turned on or off for the next start (at first only Essential Fixes is on), and a button opens the folder. The game's
 own files are never changed: the parts a mod replaces are put together in memory as the game starts
 (`src/common/mods.cpp`). Mods are made from the PC version. Those that change the game's objects work here; the ones
 that replace scripts, which the Xbox version has built into the program, or bring models, animations or whole new

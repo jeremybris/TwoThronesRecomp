@@ -351,6 +351,7 @@ void DrawMenu(double fps) {
         g_show_fps = false;
         g_hud_opacity = 100;
         extras::Defaults();
+        mods::g_enabled = mods::kOnAtFirst;
         g_skip_logos = true;
         g_skip_story_intro = false;
         display = true;
