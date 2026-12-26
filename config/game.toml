@@ -298,3 +298,36 @@ on_true = 0x0002AD01
 at = 0x0042E57C
 call = "ParticlePictureHeld"
 on_true = 0x0042E6CE
+
+# by hand: the film player's counts of the bytes it has read ahead and of the room left (add [eax], edx). Its file
+# thread and the game's thread both change them, which only a console with one processor core does safely: see
+# FilmCount in src/common/extras.cpp. Four in the function that reads a frame, two in the one that reads ahead.
+[[hook]]
+at = 0x004FFE1D
+call = "FilmCount"
+on_true = 0x004FFE1F
+
+[[hook]]
+at = 0x004FFE2E
+call = "FilmCount"
+on_true = 0x004FFE30
+
+[[hook]]
+at = 0x004FFE70
+call = "FilmCount"
+on_true = 0x004FFE72
+
+[[hook]]
+at = 0x004FFE81
+call = "FilmCount"
+on_true = 0x004FFE83
+
+[[hook]]
+at = 0x0050013F
+call = "FilmCount"
+on_true = 0x00500141
+
+[[hook]]
+at = 0x00500158
+call = "FilmCount"
+on_true = 0x0050015A
