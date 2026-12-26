@@ -147,8 +147,9 @@ object appear a few frames late. Before this, a new mix of render states made th
 
 Shader seed (following the Sands of Time port): a release can carry `shaders.seed` and `pipelines.seed` beside
 the executable, the compiled shaders and the pipeline list of a game played before the release was made. A new
-install reads from them what its own `cache` lacks and makes the pipelines while the title starts, so the first
-time something is drawn it is not left out (the character blinking out on a first run). To record one, put an
+install reads from them what its own `cache` lacks and makes the pipelines before the game goes on, with a
+progress bar, so the first time something is drawn it is not left out (the character blinking out on a first run).
+That is done again after an update of the seed or the graphics driver; other starts make them while the title starts. To record one, put an
 empty file named `record-shaders.txt` beside `TwoThrones.exe` (or set `XBE_SHADER_RECORD`) and play: each time
 the game starts and each time it closes, this PC's `cache` is written beside the executable as the two files,
 added to a seed already there. Copy them to the `seed` folder of this repository and `release.bat` packs them.
