@@ -331,3 +331,72 @@ on_true = 0x00500141
 at = 0x00500158
 call = "FilmCount"
 on_true = 0x0050015A
+
+# by hand: enemies cut apart in finishing moves, for the mod "Restore enemy dismemberment": see DismemberEax and the
+# others in src/game/hooks.cpp. First where the scripts read the console's region.
+[[hook]]
+at = 0x00124861
+call = "DismemberEax"
+on_true = 0x00124866
+
+[[hook]]
+at = 0x001248B4
+call = "DismemberEax"
+on_true = 0x001248B9
+
+[[hook]]
+at = 0x001757CF
+call = "DismemberEax"
+on_true = 0x001757D4
+
+[[hook]]
+at = 0x00175815
+call = "DismemberEax"
+on_true = 0x0017581A
+
+[[hook]]
+at = 0x0022177A
+call = "DismemberEax"
+on_true = 0x0022177F
+
+[[hook]]
+at = 0x002BDD59
+call = "DismemberEax"
+on_true = 0x002BDD5E
+
+[[hook]]
+at = 0x0035A349
+call = "DismemberEax"
+on_true = 0x0035A34E
+
+[[hook]]
+at = 0x0035A38B
+call = "DismemberEax"
+on_true = 0x0035A390
+
+[[hook]]
+at = 0x003A4C9A
+call = "DismemberEsi"
+on_true = 0x003A4CA0
+
+[[hook]]
+at = 0x002216CC
+call = "DismemberKind4"
+on_true = 0x002216D1
+
+[[hook]]
+at = 0x002BDD6B
+call = "DismemberKind8"
+on_true = 0x002BDD77
+
+[[hook]]
+at = 0x00179CF9
+call = "DismemberSides"
+
+[[hook]]
+at = 0x00221793
+call = "DismemberLog"
+
+[[hook]]
+at = 0x002BDD77
+call = "DismemberLog"

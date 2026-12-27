@@ -249,3 +249,30 @@ X86_FUNC(sub_002CCD90) {
     }
     __imp__sub_002CCD90(ctx, base);
 }
+
+// Finishing moves cut enemies apart, but not on a European console (0x599EE8, its region: 1 there, else 0) and never
+// enemies of kinds 4 and 8. "Restore enemy dismemberment" (game_info.cpp) has it so for all of them everywhere: these
+// stand where the built-in scripts do what the mod's versions do otherwise, by [[hook]] in config/game.toml. The mod's
+// one change that is not to a script, which of a guard's movements count, comes from its file.
+extern bool g_dismember;
+bool DismemberEax(X86Context& ctx, uint8_t*) {  // the region, read to eax
+    if (g_dismember) ctx.eax = 0;
+    return g_dismember;
+}
+bool DismemberEsi(X86Context& ctx, uint8_t*) {  // the region, read to esi
+    if (g_dismember) ctx.esi = 0;
+    return g_dismember;
+}
+bool DismemberKind4(X86Context& ctx, uint8_t*) {  // edi: the kind left whole, for the whole function
+    if (g_dismember) ctx.edi = ~0u;
+    return g_dismember;
+}
+bool DismemberKind8(X86Context&, uint8_t*) { return g_dismember; }  // past the test for the kind left whole
+void DismemberSides(X86Context& ctx, uint8_t*) {  // two arguments, just pushed, the other way round
+    if (g_dismember) {
+        const uint32_t first = R32(ctx.esp);
+        W32(ctx.esp, R32(ctx.esp + 4));
+        W32(ctx.esp + 4, first);
+    }
+}
+void DismemberLog(X86Context&, uint8_t*) { LOG_FIRST(8, "an enemy is cut apart"); }  // where the part cut off is made

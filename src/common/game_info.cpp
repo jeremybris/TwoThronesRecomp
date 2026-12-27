@@ -33,13 +33,21 @@ static void SaveMods(void* table) {
     static_cast<toml::table*>(table)->insert_or_assign("mods", toml::table{{"enabled", mods::g_enabled}});
 }
 
-// the mods that change what weapons take: the same change is in src/game/hooks.cpp
+// the mods whose changes to scripts src/game/hooks.cpp makes too: what weapons take, and enemies cut apart
 bool g_weapons_last = false;
+bool g_dismember = false;
 const mods::Game mods::kGame = {
     .name = "T2T",
     .archive = "pop3.bf",
     .natives = {{0x3207CBB5, 0xC93269E9B191E955, &g_weapons_last},   // unbreakable_weapons_T2T
-                {0xB40000E5, 0xEDB7F88AC5D5C9A1, &g_weapons_last}},
+                {0xB40000E5, 0xEDB7F88AC5D5C9A1, &g_weapons_last},
+                {0x0900186A, 0x07474F611DCC7D6B, &g_dismember},   // RestoreEnemyDismemberment
+                {0x09002507, 0x551F84DA9D4F662D, &g_dismember},
+                {0x6603A3A5, 0xC5B93966878D7B9A, &g_dismember},
+                {0x6603A833, 0xA182D5A9BDCB1AB6, &g_dismember},
+                {0x820004D4, 0xC6A9A81026CC2810, &g_dismember},
+                {0xA2000398, 0x83058CF0802CC066, &g_dismember},
+                {0xA2000A48, 0xB6ACE23DFA74CDB6, &g_dismember}},
     .collections = {"The Two Thrones Essential Fixes"},
 };
 
