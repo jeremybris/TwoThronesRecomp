@@ -2330,7 +2330,7 @@ index f09a483..5310897 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..e7e5b6c 100644
+index 88d8079..d2cf124 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -1,11 +1,14 @@
@@ -2404,20 +2404,27 @@ index 88d8079..e7e5b6c 100644
          const auto& t = s.tss[size_t(i)];
          c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
          c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);
-@@ -597,9 +635,9 @@ State SpriteStageZero(const State& s) {
+@@ -595,11 +633,16 @@ State SpriteStageZero(const State& s) {
+     return moved;
+ }
  
++// a guest edge in host pixels, cut to a whole one: 480 rows at a scale of 1.05 come to 503.99997 in a float, and cut
++// as that the target's last row was never drawn (a black line below the picture). The 1/1024 is above the float's error
++// and below the smallest real fraction of a scaled edge (1/640), so an edge between two pixels stays where it was.
++inline LONG ScaledEdge(float v) { return LONG(v + 1.0f / 1024); }
++
  // a guest rect scaled to the target and clamped to it
  RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
 -    float sc = float(t.w) / t.gw;
 -    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
 -            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
 +    float sx = float(t.w) / t.gw, sy = float(t.h) / t.gh;  // apart on a wide frame
-+    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
-+            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
++    return {std::clamp<LONG>(ScaledEdge(x0 * sx), 0, t.w), std::clamp<LONG>(ScaledEdge(y0 * sy), 0, t.h),
++            std::clamp<LONG>(ScaledEdge(x1 * sx), 0, t.w), std::clamp<LONG>(ScaledEdge(y1 * sy), 0, t.h)};
  }
  
  GuestRect ReadGuestRect(uint32_t rects, uint32_t i) {
-@@ -686,16 +724,18 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
+@@ -686,16 +729,18 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
  
  // viewport covers the target, the guest viewport is in the shader; the scissor clips to it in w x h host pixels
  RECT ViewportScissorRect(const State& s, uint32_t gw, float w, float h) {
@@ -2429,23 +2436,23 @@ index 88d8079..e7e5b6c 100644
 +    uint32_t tw = 0, th = 0;
 +    SurfaceSize(s.rt.data ? s.rt : s.zs, tw, th);
 +    const float sx = w / gw, sy = th && tw == gw ? h / th : sx;  // apart on a wide frame
-+    LONG x0 = LONG(s.viewport.x * sx);
-+    LONG y0 = LONG(s.viewport.y * sy);
-+    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
-+    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
++    LONG x0 = ScaledEdge(s.viewport.x * sx);
++    LONG y0 = ScaledEdge(s.viewport.y * sy);
++    LONG x1 = ScaledEdge((s.viewport.x + s.viewport.w) * sx);
++    LONG y1 = ScaledEdge((s.viewport.y + s.viewport.h) * sy);
      if (s.scissor_count) {
 -        x0 = std::max(x0, LONG(s.scissors[0] * sc));
 -        y0 = std::max(y0, LONG(s.scissors[1] * sc));
 -        x1 = std::min(x1, LONG(s.scissors[2] * sc));
 -        y1 = std::min(y1, LONG(s.scissors[3] * sc));
-+        x0 = std::max(x0, LONG(s.scissors[0] * sx));
-+        y0 = std::max(y0, LONG(s.scissors[1] * sy));
-+        x1 = std::min(x1, LONG(s.scissors[2] * sx));
-+        y1 = std::min(y1, LONG(s.scissors[3] * sy));
++        x0 = std::max(x0, ScaledEdge(s.scissors[0] * sx));
++        y0 = std::max(y0, ScaledEdge(s.scissors[1] * sy));
++        x1 = std::min(x1, ScaledEdge(s.scissors[2] * sx));
++        y1 = std::min(y1, ScaledEdge(s.scissors[3] * sy));
      }
      return {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
              std::clamp<LONG>(y1, 0, LONG(h))};
-@@ -733,6 +773,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -733,6 +778,16 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
          for (uint32_t k = 0; k < n * 4; k++) fprintf(cap.file, " %g", a.vertices[v * n * 4 + k]);
          fprintf(cap.file, " ]");
      }
@@ -2462,7 +2469,7 @@ index 88d8079..e7e5b6c 100644
      for (int r = 0; r < kVsConstants; r++) {
          const auto& v = s.vsc[r];
          if (v[0] || v[1] || v[2] || v[3]) {
-@@ -760,12 +810,17 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
+@@ -760,12 +815,17 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
  }  // namespace
  
  void StartCapture(CaptureLog& cap) {
@@ -2482,7 +2489,7 @@ index 88d8079..e7e5b6c 100644
      std::filesystem::create_directories(cap.dir, ec);
      cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
      cap.i = cap.rt = 0;
-@@ -780,6 +835,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
+@@ -780,6 +840,11 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
              cap.i++, s.rt.data, d.ds, d.prim, d.count, s.vs_handle, s.ps ? s.ps->handle : 0, k.blend, k.src, k.dst,
              k.zen, k.zfunc, k.zwrite, k.zbias, k.zslope, k.cull, k.wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2],
              c.pc[0][3]);
@@ -2494,7 +2501,7 @@ index 88d8079..e7e5b6c 100644
  }
  
  // small draws: their inputs and constants; then ends the draw's line
-@@ -813,8 +873,17 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+@@ -813,8 +878,17 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
      fclose(f);
  }
  
@@ -2513,7 +2520,7 @@ index 88d8079..e7e5b6c 100644
  std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
      switch (Renderer(setting)) {
          case app::Renderer::D3D11: return CreateD3D11Backend();
-@@ -884,5 +953,6 @@ float SdrWhiteNits(HMONITOR mon) {
+@@ -884,5 +958,6 @@ float SdrWhiteNits(HMONITOR mon) {
      }
      return kDefaultPaperNits;
  }
