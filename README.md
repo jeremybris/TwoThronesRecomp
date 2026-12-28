@@ -316,3 +316,12 @@ Backspace Back, Left Shift / Left Ctrl triggers, F / G white / black.
 a function the recompiler missed, adds it to `[functions]` and tries again. For any other crash,
 read `out\build\release\logs\twothrones.log` and use `tools\xbe_dis.py assets\default.xbe ~<addr>`
 on the return addresses it lists.
+
+## License
+
+This port is under the [MIT license](LICENSE). It is built on
+[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, also MIT.
+The other libraries the program is built with keep their own licenses (`THIRD_PARTY.txt` in each release).
+
+The license does not cover the mods in `mods/`, which belong to their authors, or anything that comes from the game
+itself, which belongs to Ubisoft.

@@ -36,4 +36,4 @@ rem executable, where a new install reads the compiled shaders and pipeline list
 set "SEED="
 if exist seed\shaders.seed if exist seed\pipelines.seed set "SEED=.\seed\shaders.seed .\seed\pipelines.seed"
 rem the mods folder, for the menu's Mods page
-7z a "%ZIP%" %SEED% .\mods .\recomplauncher.json ".\%OUT%\%GAME_EXE%.exe" ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" .\README.md "%SDK%\THIRD_PARTY.txt" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+7z a "%ZIP%" %SEED% .\mods .\recomplauncher.json ".\%OUT%\%GAME_EXE%.exe" ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" .\README.md .\LICENSE "%SDK%\THIRD_PARTY.txt" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
